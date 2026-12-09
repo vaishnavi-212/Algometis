@@ -248,7 +248,7 @@ function dijkstra(graph, source) {                   //@start
   const dist = {};                                   //@init
   for (const v in graph) dist[v] = Infinity;
   dist[source] = 0;
-  const pq = new MinHeap((a, b) => a[0] - b[0]);     // binary min-heap
+  const pq = new MinHeap((a, b) => a[0] - b[0]);
   pq.push([0, source]);
   const done = new Set();
   while (pq.size > 0) {
@@ -570,7 +570,7 @@ import { MinHeap } from './heap.js';
 
 function prim(graph, start) {                       //@start
   const inTree = new Set([start]);                  //@init
-  const pq = new MinHeap((a, b) => a[0] - b[0]);    // binary min-heap
+  const pq = new MinHeap((a, b) => a[0] - b[0]);
   for (const [v, w] of graph[start]) pq.push([w, start, v]);
   let total = 0;
   while (pq.size > 0) {

@@ -55,3 +55,17 @@ The current prototype performs static, heuristic analysis. It does not compile o
 - Run `npm install`.
 - Run `npm run dev` for development, or `npm run setup` followed by `npm start`.
 - Open the local URL printed by the server and choose **Code Review**.
+
+## Version 9.0.0: engineering hardening (added)
+
+Everything above is kept. Version 9 adds, without removing any page, route, endpoint or test:
+
+- Inventory check (`npm run check:inventory`) against the v8 baseline `b111fb0`.
+- HTTP layer in `server/http/`; `POST /api/agent/analyze-code` keeps its behaviour and limits (question ≤ 12,000, code ≤ 50,000 characters, truncated) and now refuses non-string fields.
+- Security: safe URL decoding, Map-based profile store with id allowlist, JSON-only POSTs, Host allowlist, `HOST=127.0.0.1` default, security headers and hash-based CSP, request validation, token-bucket rate limits.
+- Reliability: atomic async saves (100 ms debounce, 1 s max wait, retry), corrupt-file quarantine, `AGENT_DEADLINE_MS`, server-generated thread ids with locks, graceful shutdown, `/api/health/ready`, `/api/metrics`, JSON logs.
+- Performance: counting mode for evidence, precompressed in-memory static files with ETag/304.
+- Algorithms: `MinHeap` and head-index queues in the shown JavaScript (Python unchanged); steps identical to v8.
+- Reports: `ENGINEERING_REPORT.md`, `TEST_REPORT.md`, `CHANGELOG.md`, `docs/v9-audit.md`, `docs/bench/`, `docs/e2e/`.
+
+The Code Review accuracy and safety boundaries above still apply: submitted C is never compiled or executed.
