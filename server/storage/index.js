@@ -42,7 +42,11 @@ function wrap(kind, profiles, checkpointer, traces, extra = {}) {
     checkpointer,
     traces,
     status: () => ({ kind, ...extra.status?.() }),
-    flush: () => profiles.flush(),
+    /** Save everything now: profiles (throws if that fails) and batched run traces. */
+    async flush() {
+      await traces.flush?.()
+      await profiles.flush()
+    },
     close() {
       profiles.close?.()
       extra.close?.()
@@ -54,7 +58,7 @@ function sqliteStorage({ dataDir, profileLimit, checkpointTtlMs, maxRuns, log, n
   const sq = openSqlite(dataDir, { log })
   const profiles = createProfileStore(dataDir, { limit: profileLimit, log, backend: sq.profileBackend, ...(now ? { now } : {}) })
   const checkpointer = createCheckpointer(sq.collection('checkpoints', { max: 5000 }), { ttlMs: checkpointTtlMs, ...(now ? { now } : {}) })
-  const traces = createTraceStore(sq.collection('runs', { max: maxRuns }), now ? { now } : {})
+  const traces = createTraceStore(sq.collection('runs', { max: maxRuns }), { log, ...(now ? { now } : {}) })
   let closed = false
   return wrap('sqlite', profiles, checkpointer, traces, {
     status: () => ({ file: sq.file, migration: sq.migration }),
@@ -68,7 +72,8 @@ function sqliteStorage({ dataDir, profileLimit, checkpointTtlMs, maxRuns, log, n
 function jsonStorage({ dataDir, profileLimit, checkpointTtlMs, maxRuns, log, now }) {
   const profiles = createProfileStore(dataDir, { limit: profileLimit, log, ...(now ? { now } : {}) })
   const checkpointer = createCheckpointer(createFileCollection(path.join(dataDir, 'checkpoints'), { max: 5000 }), { ttlMs: checkpointTtlMs, ...(now ? { now } : {}) })
-  const traces = createTraceStore(createFileCollection(path.join(dataDir, 'runs'), { max: maxRuns }), now ? { now } : {})
+  // trace files are diagnostic data: atomic (temp + rename) but not fsynced, and written in batches
+  const traces = createTraceStore(createFileCollection(path.join(dataDir, 'runs'), { max: maxRuns, sync: false }), { log, ...(now ? { now } : {}) })
   return wrap('json', profiles, checkpointer, traces, { status: () => ({ dir: dataDir }) })
 }
 

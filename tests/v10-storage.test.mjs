@@ -74,7 +74,16 @@ for (const kind of KINDS) {
     assert.equal((await s.traces.get('r1')).cost, Infinity)
     assert.equal(await s.traces.get('nope'), null)
     assert.deepEqual((await s.traces.list(10)).map((r) => r.runId), ['r2', 'r1'], 'newest first')
+    // writes are batched: a pending trace is readable at once, and flush() puts it on disk
+    await s.traces.put('r3', { runId: 'r3', events: [] })
+    assert.equal(s.traces.pending(), 1)
+    assert.equal((await s.traces.get('r3')).runId, 'r3')
+    await s.flush()
+    assert.equal(s.traces.pending(), 0)
     s.close()
+    const again = createStorage({ kind, dataDir: dir })
+    assert.equal((await again.traces.get('r3')).runId, 'r3', 'survives a reopen after flush()')
+    again.close()
   })
 }
 

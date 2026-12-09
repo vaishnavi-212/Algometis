@@ -38,6 +38,7 @@ export function shutdown(server, { timeoutMs = config.shutdownTimeoutMs, logger 
       clearTimeout(force)
       let ok = true
       try {
+        await app.storage?.traces?.flush?.() // batched run traces (best-effort)
         await app.store.flush?.()
       } catch (e) {
         ok = false

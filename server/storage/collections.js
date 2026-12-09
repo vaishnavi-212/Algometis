@@ -1,11 +1,21 @@
 // Checkpoints and run traces, on top of any "collection" (get/put/delete/list by key).
 // Both storage backends (SQLite and JSON files) provide collections, so this logic is shared.
 
-/** Graph checkpointer with the same interface as MemoryCheckpointer, persisted to storage. */
-export function createCheckpointer(collection, { ttlMs = 24 * 60 * 60 * 1000, now = () => Date.now() } = {}) {
+const END = '__end__'
+
+/**
+ * Graph checkpointer with the same interface as MemoryCheckpointer, persisted to storage.
+ * Only resumable checkpoints (a paused graph) are written to disk. A finished run's final state
+ * (next = END) is kept in a small in-memory map: callers read it at most once and then delete it,
+ * so writing it to disk would only cost time on every request.
+ */
+export function createCheckpointer(collection, { ttlMs = 24 * 60 * 60 * 1000, now = () => Date.now(), maxFinished = 200 } = {}) {
+  const finished = new Map()
   return {
     durable: true,
     async get(threadId) {
+      const f = finished.get(threadId)
+      if (f) return structuredClone(f)
       const doc = await collection.get(`cp:${threadId}`)
       if (!doc) return null
       if (now() - doc.savedAt > ttlMs) {
@@ -15,26 +25,68 @@ export function createCheckpointer(collection, { ttlMs = 24 * 60 * 60 * 1000, no
       return doc.checkpoint
     },
     async put(threadId, checkpoint) {
+      if (checkpoint && checkpoint.next === END) {
+        finished.delete(threadId)
+        finished.set(threadId, structuredClone(checkpoint))
+        while (finished.size > maxFinished) finished.delete(finished.keys().next().value)
+        await collection.delete(`cp:${threadId}`) // a resumable checkpoint of this thread is now stale
+        return
+      }
+      finished.delete(threadId)
       await collection.put(`cp:${threadId}`, { checkpoint, savedAt: now() })
     },
     async delete(threadId) {
+      finished.delete(threadId)
       await collection.delete(`cp:${threadId}`)
     },
   }
 }
 
-/** Persisted run traces: one record per agent run (events, handoffs, usage, final status). */
-export function createTraceStore(collection, { now = () => Date.now() } = {}) {
+/**
+ * Persisted run traces: one record per agent run (events, handoffs, usage, final status).
+ * Writes are batched (write-behind, every `flushMs`): a run never waits for the disk, and a crash
+ * loses at most the last `flushMs` of traces. flush() writes everything now (called on shutdown).
+ */
+export function createTraceStore(collection, { now = () => Date.now(), flushMs = 250, log = () => {} } = {}) {
+  const pending = new Map()
+  let timer = null
+  let flushing = Promise.resolve()
+  function flush() {
+    clearTimeout(timer)
+    timer = null
+    if (!pending.size) return flushing
+    const batch = [...pending]
+    pending.clear()
+    flushing = flushing.then(async () => {
+      try {
+        if (collection.putMany) await collection.putMany(batch)
+        else for (const [k, doc] of batch) await collection.put(k, doc)
+      } catch (e) {
+        log({ level: 'error', msg: 'saving run traces failed', error: e.message, count: batch.length })
+      }
+    })
+    return flushing
+  }
   return {
     async put(runId, record) {
-      await collection.put(`run:${runId}`, { record, savedAt: now() })
+      pending.set(`run:${runId}`, { record, savedAt: now() })
+      if (!timer) {
+        timer = setTimeout(flush, flushMs)
+        timer.unref?.()
+      }
     },
     async get(runId) {
+      const p = pending.get(`run:${runId}`)
+      if (p) return structuredClone(p.record)
+      await flushing
       return (await collection.get(`run:${runId}`))?.record ?? null
     },
     async list(limit = 50) {
+      await flush()
       return (await collection.list(limit)).map((d) => d.record).filter(Boolean)
     },
+    flush,
+    pending: () => pending.size,
   }
 }
 

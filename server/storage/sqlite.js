@@ -122,6 +122,14 @@ export function openSqlite(dataDir, { file = 'algometis.db', log = () => {}, imp
         const n = count.get(ns).n
         if (n > max) pruneOld.run(ns, ns, n - max)
       },
+      /** Many documents in one transaction (used by the batched trace store). */
+      async putMany(entries) {
+        tx(() => {
+          for (const [key, doc] of entries) put.run(ns, String(key), Number(doc.savedAt) || Date.now(), encode({ ...doc, key: String(key) }))
+          const n = count.get(ns).n
+          if (n > max) pruneOld.run(ns, ns, n - max)
+        })
+      },
       async delete(key) {
         del.run(ns, String(key))
       },
