@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { config, ROOT } from './config.js'
 import { createLLM } from './llm/index.js'
 import { createStorage, memoryStorage } from './storage/index.js'
+import { loadOrCreateSecret } from './security/ids.js'
 import { buildSolveGraph } from './agent/solveGraph.js'
 import { createHttpApp } from './http/app.js'
 import { createLogger } from './http/log.js'
@@ -20,7 +21,9 @@ export function createApp({ llm, store, storage, staticDir = path.join(ROOT, 'di
   store = storage.profiles
   const checkpointer = storage.checkpointer
   const solveGraph = buildSolveGraph({ checkpointer })
-  return createHttpApp({ llm, store, storage, solveGraph, checkpointer, staticDir, cfg, logger, now, rateLimiter })
+  // signed student ids: ID_SECRET, or a secret kept next to durable data (in-memory storage: per process)
+  const idSecret = cfg.idSecret || (storage.kind === 'memory' ? undefined : loadOrCreateSecret(cfg.dataDir, { log: logger.event }))
+  return createHttpApp({ llm, store, storage, idSecret, solveGraph, checkpointer, staticDir, cfg, logger, now, rateLimiter })
 }
 
 /** Graceful shutdown: stop accepting, close idle connections, force-close after a timer, flush the store. */

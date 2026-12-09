@@ -28,6 +28,12 @@ export const studentId = () => (memId ||= getStudentId())
 
 async function request(method, url, body) {
   const res = await fetch(url, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined })
+  // v10: the server upgrades an unsigned student id to a signed one (X-Student-Id); keep it from now on
+  const signed = res.headers.get('x-student-id')
+  if (signed && /^[A-Za-z0-9_-]{1,64}$/.test(signed) && signed !== memId) {
+    memId = signed
+    safeSet('algometis.studentId', signed)
+  }
   let json
   try {
     json = await res.json()

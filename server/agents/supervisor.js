@@ -145,7 +145,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
     const h = { agent: agentId, task: String(taskText || '').slice(0, 300), status: 'running', at: Date.now() }
     state.handoffs.push(h)
     trace.push(T.handoff('supervisor', agentId, h.task))
-    const budget = new Budget(agent.budgets)
+    const budget = new Budget(agent.budgets, { parent: ctx.runBudget || null })
     let r
     try {
       r = await agent.run(task, { ...ctx, llm: meteredLLM(baseLlm, { agent: agentId, budget, usage: ctx.usage || [] }), budget })
@@ -173,7 +173,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
     let content
     if (p.type === 'clarify') {
       const agent = ctx.getAgent('solve')
-      const budget = new Budget(agent.budgets)
+      const budget = new Budget(agent.budgets, { parent: ctx.runBudget || null })
       trace.push(T.handoff('supervisor', 'solve', 'Resume with the student’s answer'))
       let r
       try {

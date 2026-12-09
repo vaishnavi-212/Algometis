@@ -274,7 +274,8 @@ test('compatibility: /api/agent/solve keeps its v8 response shape and matches th
     assert.equal(r.recommendation.algorithmId, direct.result.recommendation.algorithmId)
     assert.deepEqual(r.path, direct.result.path)
     const c = await (await postJson(app.base, '/api/agent/solve', { message: 'I want the shortest path between places in my town' })).json()
-    assert.deepEqual(Object.keys(c).sort(), ['message', 'path', 'questions', 'runId', 'status', 'threadId', 'trace'])
+    for (const k of ['message', 'path', 'questions', 'status', 'threadId', 'trace']) assert.ok(k in c, `clarify keeps ${k}`)
+    assert.ok('runId' in c && 'usage' in c, 'new fields are additions')
   } finally {
     await app.close()
   }

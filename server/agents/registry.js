@@ -116,7 +116,7 @@ export function listAgents() {
 export async function runAgent(id, task, ctx = {}) {
   const agent = getAgent(id)
   if (!agent) throw new Error(`unknown agent "${id}"`)
-  const budget = new Budget(agent.budgets)
+  const budget = new Budget(agent.budgets, { parent: ctx.runBudget || null })
   const usage = ctx.usage || []
   const llm = ctx.llm ? meteredLLM(ctx.llm, { agent: id, budget, usage }) : ctx.llm
   const result = await agent.run(task, { ...ctx, llm, baseLlm: ctx.baseLlm || ctx.llm, usage, budget })
