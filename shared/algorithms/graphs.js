@@ -1,4 +1,5 @@
 import { recorder, sources, adjacency, fmt, unitOf } from '../util.js'
+import { MinHeap } from './heap.js'
 
 // ---------- helpers ----------
 function makeGraphView(input) {
@@ -14,7 +15,7 @@ function makeGraphView(input) {
     nodeState: { ...ns },
     edgeState: { ...es },
     badges: { ...badges },
-    aux: aux.map((a) => ({ title: a.title, items: [...a.items] })),
+    aux: aux.map((a) => ({ title: a.title, items: typeof a.items === 'function' ? a.items() : [...a.items] })),
     ...extra,
   })
   return {
@@ -51,8 +52,9 @@ export const bfs = {
 function bfs(graph, source) {                 //@start
   const dist = { [source]: 0 };               //@init
   const queue = [source];
-  while (queue.length > 0) {
-    const u = queue.shift();                  //@dequeue
+  let head = 0; // front of the queue: O(1) dequeue (shift() would be O(n))
+  while (head < queue.length) {
+    const u = queue[head++];                  //@dequeue
     for (const v of graph[u]) {
       if (!(v in dist)) {                     //@check
         dist[v] = dist[u] + 1;                //@visit
@@ -86,10 +88,12 @@ def bfs(graph, source):              #@start
     const prev = {}
     const order = []
     const queue = [source]
+    let head = 0 // head-index queue: O(1) dequeue
+    const waiting = () => queue.slice(head)
     let edgeChecks = 0
     const sync = () => {
       G.setBadges(Object.fromEntries(nodes.map((n) => [n, n in hops ? `${hops[n]} hop${hops[n] === 1 ? '' : 's'}` : '?'])))
-      G.setAux([{ title: 'Queue (front → back)', items: queue }, { title: 'Visit order', items: order }])
+      G.setAux([{ title: 'Queue (front → back)', items: waiting }, { title: 'Visit order', items: order }])
       for (const k of Object.keys(G.es)) delete G.es[k]
       for (const v in prev) G.es[prev[v].ei] = 'tree'
     }
@@ -97,13 +101,13 @@ def bfs(graph, source):              #@start
     R.add('start', `Breadth-first search from ${source}.`, 'BFS explores in rings: first everything 1 hop away, then 2 hops, and so on. Edge weights are ignored.', { source }, G.snap())
     G.ns[source] = 'frontier'
     sync()
-    R.add('init', `Mark ${source} as discovered (0 hops) and put it in the queue.`, 'The queue keeps nodes in the order they were discovered: first in, first out.', { queue: queue.join(', ') }, G.snap())
-    while (queue.length) {
-      const u = queue.shift()
+    R.add('init', `Mark ${source} as discovered (0 hops) and put it in the queue.`, 'The queue keeps nodes in the order they were discovered: first in, first out.', { queue: waiting().join(', ') }, G.snap())
+    while (head < queue.length) {
+      const u = queue[head++]
       order.push(u)
       G.ns[u] = 'current'
       sync()
-      R.add('dequeue', `Take ${u} from the front of the queue (${hops[u]} hops from ${source}).`, 'Nodes leave the queue in order of distance, so the first time we reach a node is via the fewest hops.', { u, 'dist[u]': hops[u], queue: queue.join(', ') || '(empty)' }, G.snap())
+      R.add('dequeue', `Take ${u} from the front of the queue (${hops[u]} hops from ${source}).`, 'Nodes leave the queue in order of distance, so the first time we reach a node is via the fewest hops.', { u, 'dist[u]': hops[u], queue: waiting().join(', ') || '(empty)' }, G.snap())
       for (const { v, w, ei } of adj[u]) {
         edgeChecks++
         const fresh = !(v in hops)
@@ -115,7 +119,7 @@ def bfs(graph, source):              #@start
           queue.push(v)
           G.ns[v] = 'frontier'
           sync()
-          R.add('visit', `${v} is ${hops[v]} hop(s) away; add it to the back of the queue.`, 'It will be expanded after every node that is closer.', { v, 'dist[v]': hops[v], queue: queue.join(', ') }, G.snap())
+          R.add('visit', `${v} is ${hops[v]} hop(s) away; add it to the back of the queue.`, 'It will be expanded after every node that is closer.', { v, 'dist[v]': hops[v], queue: waiting().join(', ') }, G.snap())
         }
       }
       G.ns[u] = 'settled'
@@ -238,15 +242,17 @@ export const dijkstra = {
   id: 'dijkstra',
   code: sources(
     `
+import { MinHeap } from './heap.js';
+
 function dijkstra(graph, source) {                   //@start
   const dist = {};                                   //@init
   for (const v in graph) dist[v] = Infinity;
   dist[source] = 0;
-  const pq = [[0, source]]; // use a binary min-heap in real code
+  const pq = new MinHeap((a, b) => a[0] - b[0]);     // binary min-heap
+  pq.push([0, source]);
   const done = new Set();
-  while (pq.length > 0) {
-    pq.sort((a, b) => a[0] - b[0]);
-    const [d, u] = pq.shift();                       //@pop
+  while (pq.size > 0) {
+    const [d, u] = pq.pop();                         //@pop
     if (done.has(u)) continue;                       //@skip
     done.add(u);                                     //@settle
     for (const [v, w] of graph[u]) {
@@ -286,24 +292,25 @@ def dijkstra(graph, source):                 #@start
     const dist = Object.fromEntries(nodes.map((n) => [n, Infinity]))
     const prev = {}
     const done = new Set()
-    const pq = []
+    const byDistThenName = (a, b) => a[0] - b[0] || a[1].localeCompare(b[1])
+    const pq = new MinHeap((a, b) => byDistThenName(a, b) || a[2] - b[2]) // [dist, node, insertion seq]
+    let seq = 0
     const stats = { pops: 0, edgeChecks: 0, relaxations: 0 }
     const sync = () => {
       G.setBadges(distBadges(nodes, dist))
-      G.setAux([{ title: 'Priority queue (smallest first)', items: [...pq].sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1])).map(([d, v]) => `${v}:${fmt(d)}`) }])
+      G.setAux([{ title: 'Priority queue (smallest first)', items: pq.toArray().sort(byDistThenName).map(([d, v]) => `${v}:${fmt(d)}`) }])
       for (const k of Object.keys(G.es)) delete G.es[k]
       for (const v in prev) G.es[prev[v].ei] = 'tree'
     }
     sync()
     R.add('start', `Find the cheapest routes from ${source}.`, 'Dijkstra always expands the closest not-yet-final node. With no negative edges, that node’s distance can never improve later.', { source }, G.snap())
     dist[source] = 0
-    pq.push([0, source])
+    pq.push([0, source, seq++])
     G.ns[source] = 'frontier'
     sync()
     R.add('init', `All distances start at ∞ except ${source} = 0.`, '∞ means "no route found yet".', { source, 'dist[source]': 0 }, G.snap())
-    while (pq.length) {
-      pq.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]))
-      const [d, u] = pq.shift()
+    while (pq.size) {
+      const [d, u] = pq.pop()
       stats.pops++
       sync()
       R.add('pop', `Take the closest entry from the queue: ${u} at ${fmt(d)}${U}.`, 'The priority queue always hands us the smallest tentative distance.', { u, d, pops: stats.pops }, G.snap({ nodeState: { ...G.ns, [u]: 'current' } }))
@@ -323,7 +330,7 @@ def dijkstra(graph, source):                 #@start
         if (better) {
           dist[v] = cand
           prev[v] = { u, ei }
-          pq.push([cand, v])
+          pq.push([cand, v, seq++])
           stats.relaxations++
           if (!done.has(v)) G.ns[v] = 'frontier'
           sync()
@@ -559,13 +566,15 @@ export const prim = {
   id: 'prim',
   code: sources(
     `
+import { MinHeap } from './heap.js';
+
 function prim(graph, start) {                       //@start
   const inTree = new Set([start]);                  //@init
-  const pq = graph[start].map(([v, w]) => [w, start, v]);
+  const pq = new MinHeap((a, b) => a[0] - b[0]);    // binary min-heap
+  for (const [v, w] of graph[start]) pq.push([w, start, v]);
   let total = 0;
-  while (pq.length > 0) {
-    pq.sort((a, b) => a[0] - b[0]); // a heap in real code
-    const [w, u, v] = pq.shift();                   //@pop
+  while (pq.size > 0) {
+    const [w, u, v] = pq.pop();                     //@pop
     if (inTree.has(v)) continue;                    //@skip
     inTree.add(v);                                  //@add
     total += w;
@@ -603,12 +612,16 @@ def prim(graph, start):                         #@start
     const U = unitOf(input)
     const inTree = new Set([start])
     const tree = []
-    let pq = adj[start].map(({ v, w, ei }) => [w, start, v, ei])
+    // [weight, from, to, edge index, insertion seq]: the seq tie-breaker reproduces the stable order
+    // of the v8 "sort the array every time" version exactly.
+    const sorter = (a, b) => a[0] - b[0] || a[2].localeCompare(b[2]) || a[4] - b[4]
+    const pq = new MinHeap(sorter)
+    let seq = 0
+    for (const { v, w, ei } of adj[start]) pq.push([w, start, v, ei, seq++])
     let total = 0
-    const stats = { pops: 0, pushes: pq.length }
-    const sorter = (a, b) => a[0] - b[0] || a[2].localeCompare(b[2])
+    const stats = { pops: 0, pushes: pq.size }
     const sync = () => {
-      G.setAux([{ title: 'Candidate edges (cheapest first)', items: [...pq].sort(sorter).map(([w, u, v]) => `${u}-${v}:${fmt(w)}`) }, { title: 'Tree edges', items: tree.map((ei) => `${edges[ei].from}-${edges[ei].to}`) }])
+      G.setAux([{ title: 'Candidate edges (cheapest first)', items: pq.toArray().sort(sorter).map(([w, u, v]) => `${u}-${v}:${fmt(w)}`) }, { title: 'Tree edges', items: tree.map((ei) => `${edges[ei].from}-${edges[ei].to}`) }])
       G.setBadges({})
       for (const k of Object.keys(G.es)) delete G.es[k]
       tree.forEach((ei) => (G.es[ei] = 'tree'))
@@ -618,9 +631,8 @@ def prim(graph, start):                         #@start
     G.ns[start] = 'settled'
     sync()
     R.add('init', `Tree = {${start}}. Its edges become candidates.`, 'Only edges touching the tree are candidates.', { inTree: inTree.size }, G.snap())
-    while (pq.length) {
-      pq.sort(sorter)
-      const [w, u, v, ei] = pq.shift()
+    while (pq.size) {
+      const [w, u, v, ei] = pq.pop()
       stats.pops++
       sync()
       R.add('pop', `Cheapest candidate: ${u}-${v} (${fmt(w)}${U}).`, 'Choosing the cheapest crossing edge can never make the final tree worse.', { u, v, w, pops: stats.pops }, G.snap({ edgeState: { ...G.snap().edgeState, [ei]: 'considered' } }))
@@ -634,11 +646,11 @@ def prim(graph, start):                         #@start
       G.ns[v] = 'settled'
       sync()
       R.add('add', `Add ${u}-${v}. Tree now has ${inTree.size} node(s); total = ${fmt(total)}${U}.`, `${v} is now connected at the lowest possible extra cost.`, { total, treeNodes: inTree.size }, G.snap())
-      const before = pq.length
-      for (const { v: x, w: wx, ei: ex } of adj[v]) if (!inTree.has(x)) pq.push([wx, v, x, ex])
-      stats.pushes += pq.length - before
+      const before = pq.size
+      for (const { v: x, w: wx, ei: ex } of adj[v]) if (!inTree.has(x)) pq.push([wx, v, x, ex, seq++])
+      stats.pushes += pq.size - before
       sync()
-      if (pq.length > before) R.add('push', `New candidate edges from ${v}: ${pq.length - before}.`, 'The tree touches more nodes now, so more edges cross the cut.', { candidates: pq.length }, G.snap())
+      if (pq.size > before) R.add('push', `New candidate edges from ${v}: ${pq.size - before}.`, 'The tree touches more nodes now, so more edges cross the cut.', { candidates: pq.size }, G.snap())
     }
     const connected = inTree.size === nodes.length
     R.add('done', connected ? `Minimum spanning tree: ${tree.length} edges, total ${fmt(total)}${U}.` : `Graph is disconnected: only ${inTree.size}/${nodes.length} nodes reachable.`, 'A spanning tree on V nodes always has exactly V−1 edges.', { total, ...stats }, G.snap())
@@ -768,8 +780,9 @@ function topoSort(graph) {                          //@start
   for (const u in graph) for (const v of graph[u]) indeg[v]++;
   const queue = Object.keys(graph).filter((v) => indeg[v] === 0); //@seed
   const order = [];
-  while (queue.length > 0) {
-    const u = queue.shift();                        //@take
+  let head = 0; // front of the queue: O(1) dequeue
+  while (head < queue.length) {
+    const u = queue[head++];                        //@take
     order.push(u);
     for (const v of graph[u]) {
       indeg[v]--;                                   //@reduce
@@ -808,10 +821,12 @@ def topo_sort(graph):                                #@start
     const indeg = Object.fromEntries(nodes.map((n) => [n, 0]))
     edges.forEach((e) => indeg[e.to]++)
     const queue = []
+    let head = 0 // head-index queue: O(1) dequeue
+    const waiting = () => queue.slice(head)
     const order = []
     const sync = () => {
       G.setBadges(Object.fromEntries(nodes.map((n) => [n, `in:${indeg[n]}`])))
-      G.setAux([{ title: 'Ready queue (in-degree 0)', items: queue }, { title: 'Order so far', items: order }])
+      G.setAux([{ title: 'Ready queue (in-degree 0)', items: waiting }, { title: 'Order so far', items: order }])
     }
     sync()
     R.add('start', `Order ${nodes.length} tasks so every prerequisite comes first.`, 'Kahn’s algorithm repeatedly takes a task that has no unfinished prerequisites.', { V: nodes.length, E: edges.length }, G.snap())
@@ -821,8 +836,8 @@ def topo_sort(graph):                                #@start
     sync()
     R.add('seed', `Tasks with no prerequisites: ${queue.join(', ') || 'none'}.`, 'These can be done right away.', { queue: queue.join(', ') }, G.snap())
     let reductions = 0
-    while (queue.length) {
-      const u = queue.shift()
+    while (head < queue.length) {
+      const u = queue[head++]
       order.push(u)
       G.ns[u] = 'current'
       sync()
@@ -837,7 +852,7 @@ def topo_sort(graph):                                #@start
           queue.push(v)
           G.ns[v] = 'frontier'
           sync()
-          R.add('ready', `${v} has no prerequisites left; it joins the ready queue.`, 'It can be scheduled any time from now on.', { queue: queue.join(', ') }, G.snap())
+          R.add('ready', `${v} has no prerequisites left; it joins the ready queue.`, 'It can be scheduled any time from now on.', { queue: waiting().join(', ') }, G.snap())
         }
       }
       G.ns[u] = 'settled'
