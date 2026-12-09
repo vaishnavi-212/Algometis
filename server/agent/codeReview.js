@@ -41,7 +41,7 @@ function detectAlgorithm(code) {
 function variableReport(code) {
   const sizes = { char: 1, short: 2, int: 4, float: 4, long: 8, double: 8, 'long long': 8, pointer: 8 }
   const vars = []
-  const re = /\b(char|short|int|float|double|long long|long)\s+(\*\s*)?([A-Za-z_]\w*)\s*(\[\s*(\d*)\s*\])?/g
+  const re = /\b(char|short|int|float|double|long long|long)\s+(\*\s*)?([A-Za-z_]\w*)\b(?!\s*\()\s*(\[\s*(\d*)\s*\])?/g // v10 fix: a name followed by ( is a function, not a variable
   for (const m of code.matchAll(re)) {
     const type = m[1], arraySyntax = !!m[4], unsizedArray = arraySyntax && m[5] === '', ptr = !!m[2] || unsizedArray, name = m[3], length = Number(m[5] || 1)
     const bytesEach = ptr ? sizes.pointer : (sizes[type] || 4)

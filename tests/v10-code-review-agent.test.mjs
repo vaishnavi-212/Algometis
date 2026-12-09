@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { analyzeCSubmission, inferQuestion, detectAlgorithm, inferComplexity } from '../server/agent/codeReview.js'
+import { analyzeCSubmission, inferQuestion, detectAlgorithm, inferComplexity, variableReport } from '../server/agent/codeReview.js'
 import { runCodeReviewAgent, findUnsafePatterns, verifyExplanation, detectCatalogAlgorithm, stripComments } from '../server/agents/codeReviewAgent.js'
 import { runAgent, getAgent } from '../server/agents/registry.js'
 import { CODE_REVIEW_TOOLS } from '../server/agents/allowlists.js'
@@ -197,4 +197,13 @@ test('POST /api/agent/analyze-code: v8 fields kept, agentReview + runId + usage 
   const bad = await postJson(app.base, '/api/agent/analyze-code', { question: '', code: 'int main(){}' })
   assert.equal(bad.status, 400)
   assert.match((await bad.json()).error, /required/)
+})
+
+test('bug fix: the variable memory report does not count function names (int main, int sum) as variables', () => {
+  const vars = variableReport('int sum(int a[], int n) { int s = 0; return s; }\nint main(void) { int x[4]; return sum(x, 4); }')
+  const names = vars.map((v) => v.name)
+  assert.ok(!names.includes('main'), names.join(','))
+  assert.ok(!names.includes('sum'), names.join(','))
+  assert.deepEqual(names, ['a', 'n', 's', 'x'])
+  assert.equal(vars.find((v) => v.name === 'a').type, 'int *') // an unsized array parameter is a pointer
 })
