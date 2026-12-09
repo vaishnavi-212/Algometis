@@ -89,6 +89,17 @@ function codeReviewStep(hint) {
   return call('explain_for_student', { explanation: hint.composed })
 }
 
+function faithfulnessStep(hint) {
+  const r = hint.results || {}
+  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}`, name, args }] })
+  if (!r.compare_with_story) return call('compare_with_story')
+  const c = r.compare_with_story
+  // Offline rule: only flag real data (not example data) that drops most of the story's numbers.
+  const flag = !c.inputIsExample && c.storyNumbers.length >= 3 && c.missingNumbers.length * 2 > c.storyNumbers.length
+  if (!flag) return call('submit_verdict', { verdict: 'ok', issues: [] })
+  return call('submit_verdict', { verdict: 'revise', issues: c.missingNumbers.slice(0, 3).map((n) => ({ quote: String(n), problem: `The story mentions ${n}, but the input does not use it.` })) })
+}
+
 const lastUserIndex = (messages) => {
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'user') return i
   return -1
@@ -196,6 +207,8 @@ export function createMock() {
           return supervisorStep(hint)
         case 'code_review':
           return codeReviewStep(hint)
+        case 'faithfulness':
+          return faithfulnessStep(hint)
         default:
           return { text: 'OK.', toolCalls: [] }
       }

@@ -21,6 +21,7 @@ import { jsonSafe } from '../../shared/util.js'
 import { config } from '../config.js'
 import { SOLVE_TOOLS } from '../agents/allowlists.js'
 import { delimit, neutralize } from '../agents/safety.js'
+import { runFaithfulness } from '../agents/faithfulness.js'
 
 const append = (a = [], b = []) => [...a, ...(Array.isArray(b) ? b : [b])]
 const v = (def) => ({ default: def })
@@ -39,6 +40,7 @@ export const CHANNELS = {
   executorMessages: v(() => []),
   critique: v(() => null),
   revisions: v(() => 0),
+  faithfulness: v(() => null), // v10: { verdict, issues, rounds } from the Faithfulness critic agent
   scoring: v(() => null),
   chosen: v(() => null),
   input: v(() => null),
@@ -157,9 +159,13 @@ function executorBrief(state) {
 async function executorNode(state, { llm }) {
   const sink = {}
   const revising = state.revisions > 0 && state.critique && !state.critique.ok
-  const messages = revising
-    ? [...state.executorMessages, { role: 'user', content: `CRITIC REJECTED YOUR SUBMISSION:\n- ${state.critique.issues.join('\n- ')}\nFix these issues and call submit_recommendation again.` }]
-    : [{ role: 'user', content: executorBrief(state) }]
+  // v10: one revision requested by the Faithfulness critic (it can only flag; the executor decides)
+  const faithful = state.faithfulness?.verdict === 'revise' && !state.faithfulness.answered
+  const messages = faithful
+    ? [...state.executorMessages, { role: 'user', content: `FAITHFULNESS REVIEW: the input may not match the student's story:\n- ${state.faithfulness.issues.map((i) => `"${neutralize(i.quote)}": ${neutralize(i.problem)}`).join('\n- ')}\nCheck the story again, fix the input if needed, validate it, and call submit_recommendation again.` }]
+    : revising
+      ? [...state.executorMessages, { role: 'user', content: `CRITIC REJECTED YOUR SUBMISSION:\n- ${state.critique.issues.join('\n- ')}\nFix these issues and call submit_recommendation again.` }]
+      : [{ role: 'user', content: executorBrief(state) }]
   const loop = await runToolLoop({
     llm,
     system: EXECUTOR_SYSTEM,
@@ -174,10 +180,19 @@ async function executorNode(state, { llm }) {
     hint: () => ({ problemType: state.analysis.problemType, constraints: state.analysis.constraints, summary: state.analysis.summary }),
   })
   return {
-    submission: sink.submission || null,
+    submission: sink.submission || (faithful ? state.submission : null),
     executorMessages: loop.messages,
-    trace: [T.decision('executor', revising ? `Revision ${state.revisions}: fixing critic issues` : 'Planning with tools: extract data → search → schema → build input → validate → compare → submit'), ...loop.trace],
+    ...(faithful ? { faithfulness: { ...state.faithfulness, answered: true } } : {}),
+    trace: [T.decision('executor', faithful ? 'Revision: re-checking the input against the story (faithfulness review)' : revising ? `Revision ${state.revisions}: fixing critic issues` : 'Planning with tools: extract data → search → schema → build input → validate → compare → submit'), ...loop.trace],
   }
+}
+
+// v10: the Faithfulness critic agent (server/agents/faithfulness.js) as a graph node. Runs once per
+// executor submission until it has requested its one revision; the deterministic critic follows.
+async function faithfulnessNode(state, { llm }) {
+  if (!config.agent.faithfulness || state.faithfulness?.answered || state.revisions > 0) return { trace: [] }
+  const r = await runFaithfulness({ story: transcriptRaw(state), submission: state.submission }, { llm })
+  return { faithfulness: { verdict: r.verdict, issues: r.issues, dropped: r.dropped.length, answered: false }, trace: r.trace }
 }
 
 async function criticNode(state) {
@@ -328,6 +343,7 @@ export function buildSolveGraph({ checkpointer = new MemoryCheckpointer() } = {}
     .addNode('clarify', clarifyNode)
     .addNode('unmatched', unmatchedNode)
     .addNode('executor', executorNode)
+    .addNode('faithfulness', faithfulnessNode)
     .addNode('critic', criticNode)
     .addNode('repair', repairNode)
     .addNode('explainer', explainerNode)
@@ -344,7 +360,8 @@ export function buildSolveGraph({ checkpointer = new MemoryCheckpointer() } = {}
   })
   g.addEdge('unmatched', END)
   g.addEdge('clarify', 'analyzer')
-  g.addEdge('executor', 'critic')
+  g.addEdge('executor', 'faithfulness')
+  g.addConditionalEdges('faithfulness', (s) => (s.faithfulness?.verdict === 'revise' && !s.faithfulness.answered ? 'executor' : 'critic'))
   g.addConditionalEdges('critic', (s) => (s.critique.ok ? 'explainer' : s.revisions <= config.agent.maxRevisions ? 'executor' : 'repair'))
   g.addEdge('repair', 'explainer')
   g.addEdge('explainer', 'finalize')
@@ -366,6 +383,7 @@ export function freshInput(studentId, message) {
     executorMessages: [],
     critique: null,
     revisions: 0,
+    faithfulness: null,
     scoring: null,
     chosen: null,
     input: null,

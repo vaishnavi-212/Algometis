@@ -16,8 +16,9 @@ import { runCodeReviewAgent, CODE_REVIEW_SYSTEM } from './codeReviewAgent.js'
 import { EXECUTOR_SYSTEM, TUTOR_SYSTEM } from '../agent/prompts.js'
 import { config } from '../config.js'
 import { Budget, meteredLLM } from './budget.js'
-import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS } from './allowlists.js'
+import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS } from './allowlists.js'
 import { runSupervisor, SUPERVISOR_SYSTEM } from './supervisor.js'
+import { runFaithfulness, FAITHFULNESS_SYSTEM } from './faithfulness.js'
 
 let defaultSolveGraph = null
 
@@ -99,6 +100,18 @@ export const AGENTS = {
     verifier: 'Deterministic verifier on explain_for_student: no complexity that no tool reported, the recommended algorithm is named, no claim that the code ran; one revision, then the rule-based explanation. Confidence labels on every metric.',
     offline: 'The static pipeline (analyzeCSubmission) plus a fixed tool plan in server/llm/mock.js; the explanation is composed from tool results.',
     run: (task, ctx) => runCodeReviewAgent({ question: task.question, code: task.code }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId, budget: ctx.budget }),
+  }),
+  faithfulness: defineAgent({
+    id: 'faithfulness',
+    name: 'Faithfulness critic',
+    role: 'Second opinion inside the Solve graph: checks that the input the executor built matches the student’s story (numbers, names, links). It may only flag issues and request one revision.',
+    systemPrompt: FAITHFULNESS_SYSTEM,
+    tools: FAITHFULNESS_TOOLS,
+    budgets: { maxTurns: 4, maxCalls: 4, maxTokens: 12000, timeMs: 20000 },
+    memory: { shortTerm: 'The story and the proposed input of the current run.', longTerm: 'None: it judges one submission at a time.' },
+    verifier: 'Every flagged issue must quote text that really appears in the story; others are dropped. At most one revision; the deterministic critic stays the final gate.',
+    offline: 'compare_with_story plus a fixed rule: flag real (non-example) input that leaves out most of the story’s numbers.',
+    run: (task, ctx) => runFaithfulness({ story: task.story, submission: task.submission }, { llm: ctx.llm }),
   }),
 }
 

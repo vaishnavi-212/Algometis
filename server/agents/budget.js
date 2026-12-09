@@ -75,7 +75,7 @@ export function meteredLLM(llm, { agent, budget, usage = [] } = {}) {
         }
         const tok = tokensOf(res, args)
         if (!reason) budget?.charge(tok)
-        usage.push({ agent, purpose: args.purpose || null, provider: res.provider || (res.isMock ? 'mock' : target.provider || 'unknown'), model: res.model || target.model || null, ...tok, offline: !!res.isMock, budgetFallback: reason || null, ms: Date.now() - t0 })
+        usage.push({ agent: typeof args.agent === 'string' ? args.agent : agent, purpose: args.purpose || null, provider: res.provider || (res.isMock ? 'mock' : target.provider || 'unknown'), model: res.model || target.model || null, ...tok, offline: !!res.isMock, budgetFallback: reason || null, ms: Date.now() - t0 })
         return res
       }
     },
