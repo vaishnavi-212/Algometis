@@ -1,6 +1,6 @@
 {
   "name": "algometis",
-  "version": "9.0.0",
+  "version": "10.0.0",
   "description": "AlgoMetis: agentic algorithm tutor, interactive visualizers, practice games, and student C-code review.",
   "type": "module",
   "private": true,
