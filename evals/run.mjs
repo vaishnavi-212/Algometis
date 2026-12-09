@@ -5,7 +5,7 @@
 //   npm run eval -- --live            live mode: real providers from .env (skipped when no keys are set)
 //   npm run eval -- --out evals/results/baseline.json   save the report
 //   npm run eval -- --baseline evals/results/baseline.json   compare (default) and fail if accuracy drops
-//   npm run eval -- --suite solve,code_review,supervisor
+//   npm run eval -- --suite solve,code_review,supervisor,learning
 //
 // Reports per suite: accuracy, tool calls, critic rejections, fallback rates, latency.
 
@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { createRouter } from '../server/llm/router.js'
 import { config } from '../server/config.js'
 import { runAgent } from '../server/agents/registry.js'
+import { verifyPlan, learnerState } from '../server/agents/coach.js'
 import { createStorage } from '../server/storage/index.js'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
@@ -25,7 +26,7 @@ const arg = (name, def) => {
 }
 const live = argv.includes('--live')
 const quiet = argv.includes('--quiet')
-const suites = String(arg('suite', 'solve,code_review,supervisor')).split(',')
+const suites = String(arg('suite', 'solve,code_review,supervisor,learning')).split(',')
 const out = arg('out', null)
 const baselineFile = arg('baseline', path.join(ROOT, 'evals/results/baseline.json'))
 const compare = !argv.includes('--no-compare') && !out?.endsWith('baseline.json')
@@ -103,10 +104,64 @@ async function runSupervisorCase(c) {
   const algo = r.results?.solve?.recommendation?.algorithmId ?? null
   if (c.expect.algorithm && !oneOf(c.expect.algorithm, algo)) reasons.push(`algorithm ${algo}`)
   if (c.expect.solveStatus && r.results?.solve?.status !== c.expect.solveStatus) reasons.push(`solve status ${r.results?.solve?.status}`)
+  if (c.expect.quizAlgorithm && !(r.results?.quiz?.questions || []).every((q) => q.algorithmId === c.expect.quizAlgorithm)) reasons.push(`quiz not about ${c.expect.quizAlgorithm}`)
   return { id: c.id, pass: !reasons.length, reasons, got: { status: r.status, handoffs, algorithm: algo }, ms, ...traceStats(r.trace), usage: ctx.usage }
 }
 
-const RUNNERS = { solve: ['solve.json', runSolveCase], code_review: ['code-review.json', runCodeCase], supervisor: ['supervisor.json', runSupervisorCase] }
+// v10 branch 4: Quiz, Coach and Teacher agents. `setup` seeds one student's memory; `class` seeds
+// anonymous classmates (student i answers quiz questions with the given [correct, total] split).
+async function runLearningCase(c) {
+  const ctx = newCtx()
+  const store = ctx.store
+  if (c.setup) {
+    for (const id of c.setup.studied || []) store.recordStudied('eval', id)
+    store.update('eval', (p) => {
+      if (c.setup.quiz) p.quiz = structuredClone(c.setup.quiz)
+      if (c.setup.reviews) p.reviews = structuredClone(c.setup.reviews)
+    })
+  }
+  const ids = []
+  if (c.class) {
+    for (let i = 0; i < c.class.students; i++) {
+      const id = `student-${i}-x`
+      ids.push(id)
+      store.update(id, (p) => {
+        p.quiz = Object.fromEntries(Object.entries(c.class.quiz).map(([k, [ok, n]]) => [k, { level: 1, correct: ok, total: n, streak: 0 }]))
+      })
+    }
+  }
+  const t0 = performance.now()
+  const { result: r } = await runAgent(c.agent, c.task, { ...ctx, quizzes: ctx.checkpointer, teacherHistory: ctx.checkpointer })
+  const ms = performance.now() - t0
+  const e = c.expect
+  const reasons = []
+  let got = {}
+  if (c.agent === 'quiz') {
+    got = { questions: r.questions.length, source: r.source }
+    if (r.questions.length !== e.questions) reasons.push(`questions ${r.questions.length} ≠ ${e.questions}`)
+    if (r.verifiedCount !== r.questions.length) reasons.push('unverified question published')
+    if (e.about && !r.questions.every((q) => q.algorithmId === e.about)) reasons.push(`not all about ${e.about}`)
+    if (e.level && !r.questions.every((q) => q.level === e.level)) reasons.push(`level ≠ ${e.level}`)
+  } else if (c.agent === 'coach') {
+    const items = r.plan.items
+    got = { plan: items.map((i) => `${i.action}:${i.algorithmId}`), source: r.source }
+    const v = verifyPlan(items, learnerState(store.getProfile('eval')))
+    if (!v.ok) reasons.push(`plan fails verifier: ${v.problems[0]}`)
+    if (e.first && items[0]?.algorithmId !== e.first) reasons.push(`first ${items[0]?.algorithmId} ≠ ${e.first}`)
+    if (e.firstAction && items[0]?.action !== e.firstAction) reasons.push(`first action ${items[0]?.action} ≠ ${e.firstAction}`)
+    if (e.includes && !items.some((i) => i.algorithmId === e.includes)) reasons.push(`missing ${e.includes}`)
+    if (e.notIncludes && items.some((i) => i.algorithmId === e.notIncludes)) reasons.push(`includes ${e.notIncludes}`)
+  } else if (c.agent === 'teacher') {
+    got = { answer: r.answer.slice(0, 160), source: r.source }
+    if (e.mentions && !r.answer.includes(e.mentions)) reasons.push(`answer lacks "${e.mentions}"`)
+    if (e.notMentions && r.answer.includes(e.notMentions)) reasons.push(`answer mentions "${e.notMentions}"`)
+    if (ids.some((id) => r.answer.includes(id))) reasons.push('answer leaks a student id')
+    if (!r.trace.some((t) => t.kind === 'check' && t.ok)) reasons.push('answer not verified')
+  }
+  return { id: c.id, pass: !reasons.length, reasons, got, ms, ...traceStats(r.trace), usage: ctx.usage }
+}
+
+const RUNNERS = { solve: ['solve.json', runSolveCase], code_review: ['code-review.json', runCodeCase], supervisor: ['supervisor.json', runSupervisorCase], learning: ['learning.json', runLearningCase] }
 
 function summarize(rows) {
   const calls = rows.flatMap((r) => r.usage)

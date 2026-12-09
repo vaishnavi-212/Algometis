@@ -143,3 +143,38 @@ export function validateSupervisor(body) {
   }
   return { message: message || 'Review this C program.', threadId, attachments, studentId: studentIdOf(body) }
 }
+
+// ---------- v10 branch 4: Coach, Quiz, Teacher ----------
+const ALGO_RE = /^[a-z0-9_]{1,40}$/
+
+export function validateCoach(body) {
+  requireObject(body)
+  return { goal: optString(body, 'goal', 500).trim() || null, studentId: studentIdOf(body) }
+}
+
+export function validateQuiz(body) {
+  requireObject(body)
+  const algorithmId = optString(body, 'algorithmId', 40).trim() || null
+  if (algorithmId && !ALGO_RE.test(algorithmId)) throw badRequest('algorithmId must be a catalog id')
+  let count = 3
+  if (body.count !== undefined && body.count !== null) {
+    if (typeof body.count !== 'number' || !Number.isInteger(body.count) || body.count < 1 || body.count > 5) throw badRequest('count must be an integer from 1 to 5')
+    count = body.count
+  }
+  return { algorithmId, count, studentId: studentIdOf(body) }
+}
+
+export function validateQuizAnswer(body) {
+  requireObject(body)
+  const quizId = optString(body, 'quizId', 80)
+  const questionId = optString(body, 'questionId', 40)
+  if (!/^[A-Za-z0-9-]{8,80}$/.test(quizId)) throw badRequest('quizId is required')
+  if (!/^[A-Za-z0-9-]{1,40}$/.test(questionId)) throw badRequest('questionId is required')
+  if (typeof body.choice !== 'number' || !Number.isInteger(body.choice) || body.choice < 0 || body.choice > 9) throw badRequest('choice must be the index of an option')
+  return { quizId, questionId, choice: body.choice, studentId: studentIdOf(body) }
+}
+
+export function validateTeacher(body) {
+  requireObject(body)
+  return { question: optString(body, 'question', 1000).trim() || 'Which topic is the class weakest in?' }
+}

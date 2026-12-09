@@ -16,9 +16,12 @@ import { runCodeReviewAgent, CODE_REVIEW_SYSTEM } from './codeReviewAgent.js'
 import { EXECUTOR_SYSTEM, TUTOR_SYSTEM } from '../agent/prompts.js'
 import { config } from '../config.js'
 import { Budget, meteredLLM } from './budget.js'
-import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS } from './allowlists.js'
+import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS, COACH_TOOLS, QUIZ_TOOLS, TEACHER_TOOLS } from './allowlists.js'
 import { runSupervisor, SUPERVISOR_SYSTEM } from './supervisor.js'
 import { runFaithfulness, FAITHFULNESS_SYSTEM } from './faithfulness.js'
+import { runCoach, COACH_SYSTEM } from './coach.js'
+import { runQuiz, QUIZ_SYSTEM } from './quiz.js'
+import { runTeacher, TEACHER_SYSTEM } from './teacher.js'
 
 let defaultSolveGraph = null
 
@@ -112,6 +115,42 @@ export const AGENTS = {
     verifier: 'Every flagged issue must quote text that really appears in the story; others are dropped. At most one revision; the deterministic critic stays the final gate.',
     offline: 'compare_with_story plus a fixed rule: flag real (non-example) input that leaves out most of the story’s numbers.',
     run: (task, ctx) => runFaithfulness({ story: task.story, submission: task.submission }, { llm: ctx.llm }),
+  }),
+  coach: defineAgent({
+    id: 'coach',
+    name: 'Coach (learning path)',
+    role: 'Plans what one student should do next (review, practise, learn, quiz) with spaced repetition, and revises the plan as quiz results, studied topics and struggles change.',
+    systemPrompt: COACH_SYSTEM,
+    tools: COACH_TOOLS,
+    budgets: { maxTurns: 12, maxCalls: 14, maxTokens: 40000, timeMs: 30000 },
+    memory: { shortTerm: 'Tool results of this planning run.', longTerm: 'profile.plan (with revision number), profile.reviews (spaced-repetition due dates), quiz history, studied topics, struggles, code-review mistakes.' },
+    verifier: 'save_plan is checked in code: catalog ids, no duplicates, 1-6 items, prerequisites before dependants, reviews only of topics already met; one more try, then the rule-based plan.',
+    offline: 'Deterministic plan: due reviews, weak quiz topics, tutor struggles, then the next topics whose prerequisites are met (server/agents/coach.js proposePlan).',
+    run: (task, ctx) => runCoach({ goal: task.goal }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId }),
+  }),
+  quiz: defineAgent({
+    id: 'quiz',
+    name: 'Quiz agent',
+    role: 'Builds adaptive multiple-choice quizzes from real step data: the generators give the ground truth, the LLM writes only the wording. Results feed the Coach.',
+    systemPrompt: QUIZ_SYSTEM,
+    tools: QUIZ_TOOLS,
+    budgets: { maxTurns: 24, maxCalls: 26, maxTokens: 60000, timeMs: 45000 },
+    memory: { shortTerm: 'The questions made in this run (answer keys stay on the server).', longTerm: 'profile.quiz (level, accuracy, streak per algorithm), profile.quizHistory, spaced-repetition reviews.' },
+    verifier: 'verify_question re-runs the generator, recomputes the answer key, checks exactly one option is correct and that the wording keeps every number of the data; only verified questions are published. Answers are re-checked against a fresh run.',
+    offline: 'A fixed plan (history → make → template wording → verify → publish) over the same tools.',
+    run: (task, ctx) => runQuiz({ algorithmId: task.algorithmId, count: task.count }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId, quizzes: ctx.quizzes || ctx.checkpointer }),
+  }),
+  teacher: defineAgent({
+    id: 'teacher',
+    name: 'Teacher agent',
+    role: 'Answers class-level questions (weakest topics, common mistakes) over aggregate, anonymous data. Admin only.',
+    systemPrompt: TEACHER_SYSTEM,
+    tools: TEACHER_TOOLS,
+    budgets: { maxTurns: 8, maxCalls: 9, maxTokens: 24000, timeMs: 30000 },
+    memory: { shortTerm: 'Tool results of this question.', longTerm: 'The previous answer’s snapshot (weakest topics) to report changes; aggregates are computed from all profiles.' },
+    verifier: 'Every number in the answer must appear in a tool result; no student ids; groups under 3 students are suppressed before any tool sees them.',
+    offline: 'Fixed query plan (overview → weakest topics → code issues) and an answer composed from those results.',
+    run: (task, ctx) => runTeacher({ question: task.question }, { llm: ctx.llm, store: ctx.store, history: ctx.teacherHistory || ctx.checkpointer }),
   }),
 }
 

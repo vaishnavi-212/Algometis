@@ -241,6 +241,15 @@ export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000
       p.tutorQuestions[algoId] = (Object.hasOwn(p.tutorQuestions, algoId) ? p.tutorQuestions[algoId] : 0) + 1
       schedule()
     },
+    /** v10: read-only copies of stored profiles, for aggregate (anonymous) statistics only. */
+    listProfiles(limit = Infinity) {
+      const out = []
+      for (const p of db.values()) {
+        if (out.length >= limit) break
+        out.push(view(p))
+      }
+      return out
+    },
     /** v10: change a profile with a function (creates it if needed); used for plans, quiz history, flags. */
     update(studentId, fn) {
       const p = getOrCreate(studentId)

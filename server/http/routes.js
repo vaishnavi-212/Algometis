@@ -20,6 +20,10 @@ import { isLoopback, BASE_HEADERS } from './security.js'
 import * as V from './validate.js'
 import { createIdSigner, createStudentResolver } from '../security/ids.js'
 import { createAdminGuard } from '../security/admin.js'
+import { answerQuiz } from '../agents/quiz.js'
+import { createCheckpointer, createMemoryCollection } from '../storage/collections.js'
+import { dueReviews } from '../agents/spaced.js'
+import { aggregate, suppress, weakest } from '../agents/teacher.js'
 
 /** Serialises work per key (one conversation thread at a time). */
 export function createKeyedLock() {
@@ -107,6 +111,19 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
     emit({ type: 'done', runId, response, at: Date.now() })
     saveRun(runId, { kind: 'supervisor', threadId, startedAt: t0, ms: Date.now() - t0, status: result.status, handoffs: result.handoffs, usage, usageSummary, events: events.filter((e) => e.type !== 'done') })
     return { runId, response }
+  }
+
+  // quiz answer keys and the teacher's last snapshot (durable when storage is; memory otherwise)
+  const docs = checkpointer || createCheckpointer(createMemoryCollection({ max: 2000 }))
+  /** Run one registry agent with metering, a run budget and a persisted run trace. */
+  async function agentRun(agentId, task, studentId, summary = () => ({})) {
+    const t0 = Date.now()
+    const usage = []
+    const runId = crypto.randomUUID()
+    const { result } = await runAgent(agentId, task, { llm: withDeadline(llm, deadline()), baseLlm: llm, store, studentId, usage, runBudget: runBudget(), checkpointer, quizzes: docs, teacherHistory: docs })
+    const usageSummary = summarizeUsage(usage, pricing)
+    saveRun(runId, { kind: agentId, startedAt: t0, ms: Date.now() - t0, status: result.status, ...summary(result), trace: result.trace, usage, usageSummary })
+    return { ...result, runId, usage: usageSummary }
   }
 
   return {
@@ -204,6 +221,39 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       const run = traces ? await traces.get(params.id) : null
       if (!run) throw new HttpError(404, 'run not found')
       return jsonSafe(run)
+    },
+
+    // ---------- v10 branch 4: Coach, Quiz and Teacher agents ----------
+    'POST /api/agent/coach': async ({ body, res }) => {
+      const v = V.validateCoach(body)
+      const studentId = resolveStudent(v.studentId, res)
+      return agentRun('coach', { goal: v.goal }, studentId, (r) => ({ items: r.plan?.items?.length, revision: r.plan?.revision }))
+    },
+    'GET /api/coach/plan/:id': async ({ params, res }) => {
+      const id = resolveStudent(V.validateProfileId(params.id), res)
+      const p = store.getProfile(id)
+      return { plan: p.plan || null, reviews: p.reviews || {}, due: dueReviews(p) }
+    },
+    'POST /api/agent/quiz': async ({ body, res }) => {
+      const v = V.validateQuiz(body)
+      if (v.algorithmId && !Object.hasOwn(ALGORITHMS, v.algorithmId)) throw new HttpError(400, 'unknown algorithmId')
+      const studentId = resolveStudent(v.studentId, res)
+      return agentRun('quiz', { algorithmId: v.algorithmId, count: v.count }, studentId, (r) => ({ questions: r.questions?.length, source: r.source }))
+    },
+    'POST /api/quiz/answer': async ({ body, res }) => {
+      const v = V.validateQuizAnswer(body)
+      const studentId = resolveStudent(v.studentId, res)
+      return answerQuiz(v, { store, studentId, quizzes: docs })
+    },
+    'POST /api/agent/teacher': async ({ req, body }) => {
+      admin.require(req, 'the teacher agent')
+      const v = V.validateTeacher(body)
+      return agentRun('teacher', { question: v.question }, 'anonymous', (r) => ({ source: r.source }))
+    },
+    'GET /api/teacher/overview': async ({ req }) => {
+      admin.require(req, 'teacher data')
+      const data = suppress(aggregate(store.listProfiles()))
+      return { ...data, weakest: weakest(data, 5) }
     },
 
     // v10: the agent registry (roles, tools, budgets, memory, verifier, offline path) for the UI and docs

@@ -9,13 +9,14 @@ import { extractFromStory } from '../../shared/storyParser.js'
 const FAMILY_PATTERNS = [
   ['ordering', /prerequisite|depends on|dependenc|before (you|we|i) can|order (of|my|the|these|our)? ?(tasks|courses|subjects|steps|modules|chapters)|course order|build order|schedule tasks with|\bbefore\b[^.]*\bbefore\b|\bneeds\b[^.]*\band\b[^.]*\bbefore\b/],
   ['mst', /connect (all|every|each)|minimum (total )?(cable|wire|pipe|cost to connect)|cable|wiring|pipeline network|lay (roads|pipes)|spanning|link all/],
-  ['shortest_path', /shortest|fastest|quickest|cheapest (route|path|way)|route|path from|distance from|navigation|travel time|minimum time to reach/],
-  ['traversal', /reachable|can .* reach|spread|explore|maze|connected to|friends of friends|degrees of separation|visit every|crawl/],
+  ['shortest_path', /shortest|fastest|quickest|cheapest (route|path|way)|route|path from|distance from|navigation|travel time|minimum time to reach|distance table|distances? between (every|all|each) pair/],
+  ['traversal', /reachable|can .* reach|spread|explore|maze|connected to|friends of friends|degrees of separation|visit every|crawl|introductions? .*\breach\b|\bknows\b.*\bknows\b/],
   ['knapsack', /knapsack|bag|backpack|capacity|budget|truck|carry|pack .* (value|worth)|maximi[sz]e (value|profit)/],
   ['scheduling', /schedul|meeting|events?|seminar|hall|booking|non-?overlapping|time ?slots?|activities/],
   ['sequence_similarity', /similar|common (part|subsequence)|plagiari|dna|\bdiff\b|diff tool|compare (two )?(strings|texts|sequences)|matching characters|typo|misspel|spell ?check|autocorrect|edit distance|levenshtein|keystrokes|how many (edits|changes|letters)/],
   ['coin_change', /coins?|tokens?|denomination|change (for|of)|currency notes|make (an )?amount/],
-  ['sort', /\bsort|rank|leaderboard|arrange|order (them|by|students|items)|ascending|descending/],
+  // v10: \bsort(s|ing)?\b, not \bsort: "sorted"/"unsorted" describe data in search stories
+  ['sort', /\bsort(s|ing)?\b|\brank|leaderboard|arrange|order (them|by|students|items)|ascending|descending/],
   ['search', /search|find|look ?up|locate|check if .* (exists|present)|is .* in the list/],
 ]
 
@@ -43,7 +44,7 @@ function analyze(conversationText, pending = []) {
   const missing = []
   const assumptions = []
   const lastAnswer = conversationText.split('\n').filter(Boolean).at(-1) || ''
-  const sizeMatch = t.match(/\b(\d{2,7})\s+(students|places|cities|stops|hostels|items|records|users|nodes|tasks|courses|events|people|houses|towns|villages|employees|products)\b/)
+  const sizeMatch = t.match(/\b(\d{2,7})\s+(?:[a-z]+\s+)?(students|places|cities|stops|hostels|items|records|users|nodes|tasks|courses|events|people|houses|towns|villages|employees|products)\b/)
   if (sizeMatch) constraints.size = Number(sizeMatch[1])
   if (family === 'shortest_path') {
     const weightWords = /minute|min\b|km|kilomet|time|cost|distance|price|fare|₹|rs\b|hours?/.test(t)
@@ -57,7 +58,7 @@ function analyze(conversationText, pending = []) {
     if (/straight[- ]line|as the crow flies|coordinates|estimat\w* (the )?(distance|cost|time) (left|remaining|to go|to the)|heuristic|\ba\*|a-star|a star search|gps|grid map/.test(t)) constraints.heuristic = true
   }
   if (family === 'sequence_similarity' && /typo|misspel|spell|autocorrect|edit distance|levenshtein|keystrokes|insert|delet|replac|how many (edits|changes|letters)/.test(t)) constraints.needEdits = true
-  if (family === 'traversal') constraints.needShortestHops = /fewest|minimum (number of )?(steps|hops)|shortest|degrees/.test(t)
+  if (family === 'traversal') constraints.needShortestHops = /fewest|minimum (number of )?(steps|hops)|shortest|degrees|how many (introductions|hops|steps|jumps)/.test(t)
   if (family === 'knapsack') {
     if (pending.includes('itemsDivisible')) constraints.itemsDivisible = yesNo(lastAnswer) ?? false
     else if (/whole|all or nothing|can'?t be split|cannot be split|can'?t split|cannot split|not be split|no splitting|indivisible|can'?t be divided|cannot be divided/.test(t)) constraints.itemsDivisible = false
@@ -69,7 +70,7 @@ function analyze(conversationText, pending = []) {
     if (/nearly|almost|mostly sorted|few new/.test(t)) constraints.nearlySorted = true
     if (/memory|ram|in place|in-place/.test(t)) constraints.memoryLimited = true
   }
-  if (family === 'search' && /many times|repeatedly|again and again|thousands of (searches|queries)|every day/.test(t)) constraints.manyQueries = true
+  if (family === 'search' && /many times|repeatedly|again and again|thousands of (searches|queries|times)|every day|times a day|per day/.test(t)) constraints.manyQueries = true
   if (family === 'scheduling' && /priority|important|weight|value/.test(t)) constraints.weightedPriorities = true
   if (!constraints.size) assumptions.push('No real-world size given; using a typical size for this kind of problem.')
   return { problemType: family, constraints, missing, assumptions, summary: conversationText.split('\n')[0].slice(0, 300), entities: [] }
@@ -98,6 +99,40 @@ function faithfulnessStep(hint) {
   const flag = !c.inputIsExample && c.storyNumbers.length >= 3 && c.missingNumbers.length * 2 > c.storyNumbers.length
   if (!flag) return call('submit_verdict', { verdict: 'ok', issues: [] })
   return call('submit_verdict', { verdict: 'revise', issues: c.missingNumbers.slice(0, 3).map((n) => ({ quote: String(n), problem: `The story mentions ${n}, but the input does not use it.` })) })
+}
+
+function quizStep(hint) {
+  const made = hint.made || []
+  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${made.length}`, name, args }] })
+  if (!hint.historyLoaded) return call('get_quiz_history')
+  const good = made.filter((q) => q.verified === true)
+  if (good.length >= hint.count || made.length >= hint.count * 3) return call('publish_quiz', { questionIds: good.map((q) => q.id) })
+  const open = made.find((q) => q.verified == null)
+  if (open && !open.worded) return call('write_wording', { questionId: open.id, text: open.template })
+  if (open) return call('verify_question', { questionId: open.id })
+  const topic = hint.topics[Math.min(made.length, hint.topics.length - 1)]
+  return call('make_question', { algorithmId: topic })
+}
+
+function coachStep(messages, hint) {
+  const done = new Set(messages.filter((m) => m.role === 'tool').map((m) => m.name))
+  const n = messages.length
+  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${n}`, name, args }] })
+  if (!done.has('get_profile')) return call('get_profile')
+  if (!done.has('get_quiz_history')) return call('get_quiz_history')
+  const scheduled = new Set((hint.scheduled || []).map((s) => s.algorithmId))
+  const weak = (hint.weak || []).find((id) => !scheduled.has(id))
+  if (weak) return call('schedule_review', { algorithmId: weak, days: 1, reason: 'Weak quiz results: review tomorrow.' })
+  const learn = (hint.proposal || []).find((it) => it.action === 'learn')
+  if (learn && !done.has('get_prerequisites')) return call('get_prerequisites', { algorithmId: learn.algorithmId })
+  return call('save_plan', { items: hint.proposal })
+}
+
+function teacherStep(hint) {
+  const r = hint.results || {}
+  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${Object.keys(r).length}`, name, args }] })
+  for (const name of ['class_overview', 'weakest_topics', 'common_code_issues']) if (!r[name]) return call(name, name === 'weakest_topics' ? { limit: 3 } : {})
+  return call('answer_teacher', { answer: hint.composed })
 }
 
 const lastUserIndex = (messages) => {
@@ -162,6 +197,8 @@ function tutorStep(messages, hint) {
 
 // v10 Supervisor: deterministic routing rules with the same tool protocol (handoff_to / ask_student / finish).
 const WANTS_EXPLAIN = /\b(explain|walk me through|step by step|step-by-step|how does (it|that|this) work|teach me|show me how)\b/i
+const WANTS_QUIZ = /\b(quiz|test) me\b|\bgive me (a )?(short )?(quiz|test)\b|\bpractice questions\b|^\s*quiz\b/i
+const WANTS_PLAN = /what (should|do|can) i (study|learn|revise|do) next|study plan|learning (path|plan)|what to (study|learn|revise)|plan my (study|learning|week)|what should i revise/i
 function supervisorStep(hint) {
   const call = (name, args) => ({ text: '', toolCalls: [{ id: `mock_${name}_${(hint.handoffs || []).length}`, name, args }] })
   const handoffs = hint.handoffs || []
@@ -170,6 +207,8 @@ function supervisorStep(hint) {
   if (!handoffs.length) {
     if (hint.hasCode) return call('handoff_to', { agent: 'code_review', task: 'Review the attached C program against the assignment question.' })
     if (hint.algoId) return call('handoff_to', { agent: 'tutor', task: text })
+    if (WANTS_QUIZ.test(t)) return call('handoff_to', { agent: 'quiz', task: 'Make a short quiz for the student.' })
+    if (WANTS_PLAN.test(t)) return call('handoff_to', { agent: 'coach', task: 'Plan what the student should study next.' })
     const words = t.split(/\s+/).filter(Boolean).length
     if (!hint.asked && words < 4 && !guessFamily(t) && !DSA_TERMS.test(t)) return call('ask_student', { question: 'Could you tell me a bit more? Describe the real-world task (for example "the fastest route between 5 places"), paste your C code for a review, or ask about an algorithm.' })
     return call('handoff_to', { agent: 'solve', task: 'Find the best algorithm for the student’s problem.' })
@@ -209,6 +248,12 @@ export function createMock() {
           return codeReviewStep(hint)
         case 'faithfulness':
           return faithfulnessStep(hint)
+        case 'quiz':
+          return quizStep(hint)
+        case 'coach':
+          return coachStep(messages, hint)
+        case 'teacher':
+          return teacherStep(hint)
         default:
           return { text: 'OK.', toolCalls: [] }
       }
