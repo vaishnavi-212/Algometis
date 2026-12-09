@@ -59,8 +59,9 @@ export function isLocalRequest(req) {
 export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness }) {
   const threads = createKeyedLock()
   const traces = storage?.traces
-  /** Persist a run record (best-effort: a storage error never fails the request). */
-  const saveRun = (runId, record) => traces?.put(runId, jsonSafe({ runId, ...record })).catch(() => {})
+  /** Persist a run record (best-effort: a storage error never fails the request). No copy is made:
+   *  the record is encoded (Infinity-safe, server/storage/codec.js) when the batch is written. */
+  const saveRun = (runId, record) => traces?.put(runId, { runId, ...record }).catch(() => {})
   const catalogBody = () => ({
     categories: CATEGORIES,
     algorithms: publicCatalog(),
