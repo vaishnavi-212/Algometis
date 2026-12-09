@@ -75,3 +75,66 @@ unchanged (~33 ms).
 - **Recommended:** colour contrast. axe reports `color-contrast` on 52 nodes (baseline 51) and `heading-order` on 10 (baseline 10). Fixing them changes the visual design, which v9 must not do.
 - **Implemented, not verified at scale:** rate-limit numbers are per process; several processes behind a load balancer each keep their own buckets.
 - The CSP allows `'unsafe-inline'` for **styles** (React `style={{…}}` attributes need it); scripts are hash-only.
+
+## Version 10: agentic expansion
+
+Each item is marked *Verified* (a test or measurement shows it), *Implemented* (built, with tests
+for its contract) or *Recommended* (not done). The agent design is documented in
+[`docs/AGENTS.md`](docs/AGENTS.md).
+
+| Area | Change | Status |
+|---|---|---|
+| Orchestration | Agent registry with per-agent tool allowlists and budgets. The Supervisor hands off with tool calls; SSE live progress. | Verified (`tests/v10-agents.test.mjs`, supervisor evals 12/12) |
+| Agents | Code Review agent (7 tools), Faithfulness critic, Coach, Quiz and Teacher, each with a deterministic verifier and an offline path | Verified (evals 70/70; agent test files) |
+| Human in the loop | Solve `clarify` interrupt and Supervisor `ask_student`; paused threads survive restarts | Verified (`tests/v10-storage.test.mjs`, `tests/v10-ui.test.mjs`) |
+| Storage | `node:sqlite` with a JSON fallback; profile import; checkpoints and run traces | Verified (contract tests on both backends) |
+| Safety | Delimited student text, allowlists in code, schema-validated tool arguments, signed ids, `ADMIN_TOKEN`, k-anonymity for teacher data | Verified (`tests/v10-injection.test.mjs`, `tests/v10-security.test.mjs`) |
+| Accounting | Tokens and cost per run, agent and provider (estimated in mock mode); per-run budgets degrade to offline | Verified |
+| Algorithms | A\* (consistent-heuristic check) and edit distance | Verified (brute-force tests) |
+| UI | Live trace, Coach, quiz mode, Code Review agent steps, Teacher, tour; nav fixed for 700–1440 px | Verified (walkthrough 89/89, screenshots, accessibility) |
+| AST-based C analysis | Would need a parser dependency | Recommended (not done) |
+| Sandboxed execution of student C | Unsafe without an isolated runner | Recommended (not done) |
+| Live-provider evals | Need API keys | Recommended (`npm run eval -- --live`) |
+
+### Measurements v9 → v10 (same machine, servers alternated per endpoint)
+4 vCPU Intel Xeon @ 2.30 GHz, Node v22.23.5, 20 concurrent clients, 5 s per endpoint, mock mode.
+Before = `26079f5` (v9 final), after = `7a945a0` (v10). Raw data: `docs/bench/v10-final.json`.
+
+| Endpoint | v9 rps | v9 p50 / p95 / p99 (ms) | v10 rps | v10 p50 / p95 / p99 (ms) | rps change | statuses |
+|---|---|---|---|---|---|---|
+| `GET /api/health` | 30,561 | 0.52 / 1.28 / 2.08 | 36,404 | 0.5 / 1.03 / 1.58 | +19 % | 200 |
+| `GET /api/catalog` | 23,986 | 0.65 / 1.65 / 3.12 | 25,108 | 0.65 / 1.52 / 3.07 | +5 % | 200 |
+| `GET /` | 38,534 | 0.43 / 0.99 / 1.6 | 35,501 | 0.46 / 1.06 / 1.78 | -8 % | 200 |
+| `GET /app.js` | 4,786 | 3.82 / 7.1 / 9.84 | 6,008 | 3.05 / 5.73 / 7.66 | +26 % | 200 |
+| `GET /app.js (br)` | 11,654 | 1.53 / 2.98 / 4.13 | 12,269 | 1.41 / 2.92 / 4.29 | +5 % | 200 |
+| `POST /api/rescore` | 1,916 | 9 / 16.42 / 24.86 | 1,747 | 10.67 / 18.17 / 23.66 | -9 % | 200 |
+| `POST /api/agent/solve` | 596 | 31.56 / 44.92 / 68.99 | 388 | 48.14 / 74.22 / 96.87 | -35 % | 200 |
+| `POST /api/agent/tutor` | 2,425 | 7.52 / 14.33 / 16.41 | 2,011 | 8.62 / 18.03 / 28.32 | -17 % | 200 |
+| `POST /api/agent/analyze-code` | 12,040 | 1.47 / 2.86 / 3.92 | 1,600 | 10.45 / 25.06 / 40.98 | -87 % | 200 |
+
+| Micro-benchmark (ms per call) | v9 | v10 |
+|---|---|---|
+| buildEvidence:search | 0.029 | 0.026 |
+| buildEvidence:sort | 0.121 | 0.104 |
+| buildEvidence:traversal | 0.192 | 0.29 |
+| buildEvidence:shortest_path | 0.33 | 0.404 |
+| buildEvidence:mst | 0.136 | 0.128 |
+| buildEvidence:ordering | 0.067 | 0.063 |
+| buildEvidence:knapsack | 0.113 | 0.089 |
+| buildEvidence:scheduling | 0.038 | 0.027 |
+| buildEvidence:sequence_similarity | 0.1 | 0.129 |
+| buildEvidence:coin_change | 0.086 | 0.055 |
+| profileSave20k_ms | 50.8 | 42.97 |
+| profileFileBytes20k | 8047107 | 8047107 |
+| profileSave20k_syncBlock_ms | 40.68 | 27.89 |
+
+**Regressions, stated plainly.** The agent endpoints do more work in v10.
+
+- **`/api/agent/analyze-code` (−87 %).** This is no longer one static pass. It is a tool loop of about 7 LLM calls (offline stand-ins in mock mode), plus a verifier, memory reads and writes, metering and a persisted run trace. Branch 4 profiled and cut its in-process cost (0.45 → 0.21 ms); what remains is the agent loop itself. In absolute terms the p50 is 10 ms.
+- **`/api/agent/solve` (−35 %).** It adds the Faithfulness critic node (2 more LLM calls), per-agent metering, durable checkpoints and run-trace persistence.
+- **`/api/agent/tutor` (−17 %).** It is now metered and its runs are persisted.
+- **`buildEvidence:shortest_path` and `:sequence_similarity`.** These now compare one more candidate each (A\*, edit distance).
+- **`buildEvidence:traversal` (0.19 → 0.29 ms).** This family has the same candidates as in v9; the cause was not investigated and may be noise.
+
+The other endpoints changed between −9 % and +26 % (health +19 %, `/app.js` +26 %, `/` −8 %, rescore −9 %).
+These numbers are reported as measured; no cause was investigated for them.

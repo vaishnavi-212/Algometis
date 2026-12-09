@@ -46,3 +46,80 @@ Inventory check against baseline b111fb0
   tests         baseline   45  now   85  missing 0
 OK: current tree is a superset of the baseline (0 items removed).
 ```
+
+## Version 10.0.0
+
+Same machine and conditions as v9: Linux, Node v22.23.5, 4 vCPU Xeon @ 2.30 GHz, offline mock mode,
+no API keys. "v9" means the tip of `v9/2-performance-algorithms` (`26079f5`).
+
+| Check | Command | v9 | v10 |
+|---|---|---|---|
+| Unit + integration tests | `npm test` | 85 / 85 | **185 / 185 pass**, 0 fail |
+| Build | `npm run build` | ok | ok |
+| Inventory | `npm run check:inventory` | 0 removed | **0 removed** (output below) |
+| Agent evals (mock) | `npm run eval` | — (harness added in v10) | **70 / 70**. The branch 3 baseline (`evals/results/baseline.json`) was 44 / 52; the same 52 cases now pass 52 / 52. |
+| Browser walkthrough | `npm run e2e:walkthrough -- --axe <axe.min.js>` | 76 / 76 steps | **89 / 89 steps ok**, **0 CSP violations**, 0 page errors, 0 console errors, 0 error boundaries |
+| Screenshots vs v9 | `npm run e2e:screenshots -- --base <v9 checkout>` | — | 0 / 66 identical as whole pages (the navigation bar gained links on every page); **37 / 66 identical below the navigation bar**. Every other difference is explained below. |
+| Accessibility | axe-core 4 (a tool, not a dependency) + built-in checks, 15 pages | axe: color-contrast 52, heading-order 10 | axe: **color-contrast 52, heading-order 10** (unchanged; the 3 new pages add none). Built-in checks: 0 issues on all 15 pages. |
+| CI | GitHub Actions: Ubuntu Node 20 + 22, Windows Node 22 | — | green on branch 4 after the Windows fix (see below) |
+
+### Evals (mock mode, deterministic)
+
+| Suite | Branch 3 baseline | v10 |
+|---|---|---|
+| solve | 29 / 34 | 38 / 38 (the same 34 cases: 34 / 34) |
+| code_review | 6 / 9 | 9 / 9 |
+| supervisor | 9 / 9 | 12 / 12 |
+| learning (Coach, Quiz, Teacher) | — | 11 / 11 |
+| **overall** | **44 / 52 (84.6 %)** | **70 / 70** |
+
+In mock mode every LLM call is answered by the offline stand-ins, so the eval reports a 100 % offline-answer rate.
+No live (`--live`) eval was run: no API keys were configured.
+
+### New test files in v10
+- `tests/v10-storage.test.mjs` (9): both storage backends pass the same contract; profile import; checkpoints survive a restart.
+- `tests/v10-agents.test.mjs` (17): registry, allowlists, budgets, Supervisor routing and handoffs, SSE event order, old endpoints compatible.
+- `tests/v10-evals.test.mjs` (2): the eval harness runs in mock mode.
+- `tests/v10-security.test.mjs` (6): signed ids and upgrades, the admin token, run traces.
+- `tests/v10-injection.test.mjs` (10): delimited student text, closing-tag neutralisation, allowlists and schema checks, no process spawning or `eval` in `server/`.
+- `tests/v10-algorithms.test.mjs` (8): A\* and edit distance against brute force; heuristic checks.
+- `tests/v10-code-review-agent.test.mjs` (14): the 7 tools, verifier, memory of recurring mistakes, v8 fields kept, function names not counted as variables.
+- `tests/v10-faithfulness.test.mjs` (6): quotes must be real, one revision, the deterministic critic stays the final gate.
+- `tests/v10-learning-agents.test.mjs` (17): verified quiz answer keys, adaptive levels, spaced reviews, plan verifier and revisions, k-anonymity, teacher number checks.
+- `tests/v10-ui.test.mjs` (5): the browser SSE client against a real server, event → trace mapping, the clarify flow through the stream equals the classic endpoint, quiz routing, nav and routes only added to.
+
+### Bugs found and fixed in branch 5 (each with a test that failed first)
+- The injection test walked `server/` with `URL.pathname`, which is `/D:/...` on Windows. The Windows CI job failed on branch 4. Fixed with `fileURLToPath`; a test shows the difference.
+- The Code Review memory report listed function names (`int main(`, `int sum(`) as 4-byte variables. This was a v8 bug.
+- The navigation bar overflowed the viewport by up to 117 px between 780 and 1080 px wide, and wrapped "AI Mentor"/"Code Review" onto two lines at every width up to 1180 px. This was already true in v9, and new links would have made it worse. A sweep of every 20 px from 700 to 1440 now finds no overflow, no wrapping and no squeezed buttons.
+
+### Screenshot differences below the navigation bar (all explained)
+A second, independent run of the pages with small differences was used to separate real changes from render noise.
+
+| Page / widths | Pixels | Cause |
+|---|---|---|
+| `explore` (all) | 300–500k | Intended: the catalog has 22 algorithms. The A\* and edit-distance cards shift the grid. |
+| `practice` (all) | 78–148k | Intended: the new "Quiz (agent)" card below the three existing cards. |
+| `visualize-dijkstra` (all) | 1.3–1.7k (1440, 1024); 95k at 390 | Intended: A\* joined the shortest-path family, so the complexity chart has an "A\* search" series and legend entry. At 390 px everything below it shifts by one legend row. |
+| `home` (all) | 1.2–1.4k consistently | Intended: "Browse 22 algorithms" and the "22 algorithms" stat (v9: 20). |
+| `home` 1440 dark, 1024 light | 17–22k more | Render noise: the animated hero code preview. The differing width and mode change between runs. |
+| `mentor`, `practice-predict`, `practice-fits`, `visualize-dijkstra` (one mode at a time) | 1.3–4.6k | Render noise: present in one run and gone in the other, or moving between dark and light. |
+| `code-review` 1440/1024 dark | 5–6 | The textarea resize corner, already flaky in v9. |
+
+The navigation bar itself differs on every page: Coach is appended, plus Teacher on a loopback host or with an admin token. Between 701 and 1399 px both sit in a "More" menu. At 1024 px the search box is hidden (as it already was at ≤ 960 px), because the nav needs the room. The first-visit tour is disabled in screenshot runs and tested separately in the walkthrough.
+
+### Benchmarks v9 → v10
+`npm run bench -- --compare <v9 checkout> --out docs/bench/v10-final.json --seconds 5`: 20 concurrent clients, mock mode, servers alternated per endpoint. Results are in `ENGINEERING_REPORT.md`.
+
+### Inventory output
+```
+Inventory check against baseline b111fb0
+  files         baseline   78  now  163  missing 0
+  pageRoutes    baseline    9  now   12  missing 0
+  navLinks      baseline    5  now    7  missing 0
+  apiEndpoints  baseline    9  now   22  missing 0
+  npmScripts    baseline    6  now   12  missing 0
+  cssSelectors  baseline  534  now  552  missing 0
+  tests         baseline   45  now  185  missing 0
+OK: current tree is a superset of the baseline (0 items removed).
+```

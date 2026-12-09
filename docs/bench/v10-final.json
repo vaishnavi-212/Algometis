@@ -1,0 +1,243 @@
+{
+  "date": "2026-12-09T16:33:23.483Z",
+  "node": "v22.23.5",
+  "cpus": 4,
+  "cpuModel": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "concurrency": 20,
+  "seconds": 5,
+  "mode": "offline mock (no API keys), rate limits raised",
+  "baselineCommit": "26079f5626fb473fa8820456bc5260516ef0746c",
+  "currentCommit": "7a945a01827f861ab94f805ef18e6baec993305c",
+  "http": {
+    "GET /api/health": {
+      "before": {
+        "requests": 152804,
+        "rps": 30561,
+        "p50": 0.52,
+        "p95": 1.28,
+        "p99": 2.08,
+        "statuses": {
+          "200": 152804
+        }
+      },
+      "after": {
+        "requests": 182020,
+        "rps": 36404,
+        "p50": 0.5,
+        "p95": 1.03,
+        "p99": 1.58,
+        "statuses": {
+          "200": 182020
+        }
+      }
+    },
+    "GET /api/catalog": {
+      "before": {
+        "requests": 120001,
+        "rps": 23986,
+        "p50": 0.65,
+        "p95": 1.65,
+        "p99": 3.12,
+        "statuses": {
+          "200": 120001
+        }
+      },
+      "after": {
+        "requests": 125540,
+        "rps": 25108,
+        "p50": 0.65,
+        "p95": 1.52,
+        "p99": 3.07,
+        "statuses": {
+          "200": 125540
+        }
+      }
+    },
+    "GET /": {
+      "before": {
+        "requests": 192670,
+        "rps": 38534,
+        "p50": 0.43,
+        "p95": 0.99,
+        "p99": 1.6,
+        "statuses": {
+          "200": 192670
+        }
+      },
+      "after": {
+        "requests": 177505,
+        "rps": 35501,
+        "p50": 0.46,
+        "p95": 1.06,
+        "p99": 1.78,
+        "statuses": {
+          "200": 177505
+        }
+      }
+    },
+    "GET /app.js": {
+      "before": {
+        "requests": 23968,
+        "rps": 4786,
+        "p50": 3.82,
+        "p95": 7.1,
+        "p99": 9.84,
+        "statuses": {
+          "200": 23968
+        }
+      },
+      "after": {
+        "requests": 30056,
+        "rps": 6008,
+        "p50": 3.05,
+        "p95": 5.73,
+        "p99": 7.66,
+        "statuses": {
+          "200": 30056
+        }
+      }
+    },
+    "GET /app.js (br)": {
+      "before": {
+        "requests": 58283,
+        "rps": 11654,
+        "p50": 1.53,
+        "p95": 2.98,
+        "p99": 4.13,
+        "statuses": {
+          "200": 58283
+        }
+      },
+      "after": {
+        "requests": 61359,
+        "rps": 12269,
+        "p50": 1.41,
+        "p95": 2.92,
+        "p99": 4.29,
+        "statuses": {
+          "200": 61359
+        }
+      }
+    },
+    "POST /api/rescore": {
+      "before": {
+        "requests": 9593,
+        "rps": 1916,
+        "p50": 9,
+        "p95": 16.42,
+        "p99": 24.86,
+        "statuses": {
+          "200": 9593
+        }
+      },
+      "after": {
+        "requests": 8751,
+        "rps": 1747,
+        "p50": 10.67,
+        "p95": 18.17,
+        "p99": 23.66,
+        "statuses": {
+          "200": 8751
+        }
+      }
+    },
+    "POST /api/agent/solve": {
+      "before": {
+        "requests": 3000,
+        "rps": 596,
+        "p50": 31.56,
+        "p95": 44.92,
+        "p99": 68.99,
+        "statuses": {
+          "200": 3000
+        }
+      },
+      "after": {
+        "requests": 1957,
+        "rps": 388,
+        "p50": 48.14,
+        "p95": 74.22,
+        "p99": 96.87,
+        "statuses": {
+          "200": 1957
+        }
+      }
+    },
+    "POST /api/agent/tutor": {
+      "before": {
+        "requests": 12140,
+        "rps": 2425,
+        "p50": 7.52,
+        "p95": 14.33,
+        "p99": 16.41,
+        "statuses": {
+          "200": 12140
+        }
+      },
+      "after": {
+        "requests": 10070,
+        "rps": 2011,
+        "p50": 8.62,
+        "p95": 18.03,
+        "p99": 28.32,
+        "statuses": {
+          "200": 10070
+        }
+      }
+    },
+    "POST /api/agent/analyze-code": {
+      "before": {
+        "requests": 60211,
+        "rps": 12040,
+        "p50": 1.47,
+        "p95": 2.86,
+        "p99": 3.92,
+        "statuses": {
+          "200": 60211
+        }
+      },
+      "after": {
+        "requests": 8016,
+        "rps": 1600,
+        "p50": 10.45,
+        "p95": 25.06,
+        "p99": 40.98,
+        "statuses": {
+          "200": 8016
+        }
+      }
+    }
+  },
+  "micro": {
+    "before": {
+      "buildEvidence:search": 0.029,
+      "buildEvidence:sort": 0.121,
+      "buildEvidence:traversal": 0.192,
+      "buildEvidence:shortest_path": 0.33,
+      "buildEvidence:mst": 0.136,
+      "buildEvidence:ordering": 0.067,
+      "buildEvidence:knapsack": 0.113,
+      "buildEvidence:scheduling": 0.038,
+      "buildEvidence:sequence_similarity": 0.1,
+      "buildEvidence:coin_change": 0.086,
+      "profileSave20k_ms": 50.8,
+      "profileFileBytes20k": 8047107,
+      "profileSave20k_syncBlock_ms": 40.68
+    },
+    "after": {
+      "buildEvidence:search": 0.026,
+      "buildEvidence:sort": 0.104,
+      "buildEvidence:traversal": 0.29,
+      "buildEvidence:shortest_path": 0.404,
+      "buildEvidence:mst": 0.128,
+      "buildEvidence:ordering": 0.063,
+      "buildEvidence:knapsack": 0.089,
+      "buildEvidence:scheduling": 0.027,
+      "buildEvidence:sequence_similarity": 0.129,
+      "buildEvidence:coin_change": 0.055,
+      "profileSave20k_ms": 42.97,
+      "profileFileBytes20k": 8047107,
+      "profileSave20k_syncBlock_ms": 27.89
+    }
+  }
+}
