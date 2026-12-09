@@ -119,6 +119,10 @@ export function buildConfig(env = process.env) {
       offlineFallback: env.LLM_OFFLINE_FALLBACK !== 'off',
     },
     dataDir: path.resolve(ROOT, env.DATA_DIR || 'data'),
+    // v10 durable storage: auto | sqlite | json (see server/storage/index.js)
+    storage: ['auto', 'sqlite', 'json'].includes(String(env.STORAGE || '').trim().toLowerCase()) ? String(env.STORAGE).trim().toLowerCase() : 'auto',
+    checkpointTtlMs: num(env.CHECKPOINT_TTL_MS, 24 * 60 * 60 * 1000, { min: 1000, int: true }),
+    runTraceLimit: num(env.RUN_TRACE_LIMIT, 500, { min: 1, int: true }),
     // Token buckets per client and route class. RATE_LIMIT_MAX / RATE_LIMIT_WINDOW_MS (v8 names) still set the agent class.
     rateLimit: {
       windowMs: num(env.RATE_LIMIT_WINDOW_MS, 5 * 60 * 1000, { min: 1000 }),

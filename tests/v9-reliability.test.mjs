@@ -105,9 +105,10 @@ test('readiness: a real failed save makes /api/health/ready 503, and it recovers
   }
 })
 
-test('L2: SIGTERM in a real child process flushes pending profile changes', async () => {
+test('L2: SIGTERM in a real child process flushes pending profile changes', { skip: process.platform === 'win32' && 'Windows has no POSIX signals (child.kill() terminates without a handler)' }, async () => {
   const dir = tmpDir()
-  const child = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: '0', HOST: '127.0.0.1', DATA_DIR: dir, LOG_LEVEL: 'info', GEMINI_API_KEY: '', GROQ_API_KEY: '', OPENROUTER_API_KEY: '', CEREBRAS_API_KEY: '', MISTRAL_API_KEY: '', LLM_PROVIDER: '' }, stdio: ['ignore', 'pipe', 'pipe'] })
+  // STORAGE=json: this test checks the JSON file (v10 defaults to SQLite where available; see v10-storage tests)
+  const child = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, STORAGE: 'json', PORT: '0', HOST: '127.0.0.1', DATA_DIR: dir, LOG_LEVEL: 'info', GEMINI_API_KEY: '', GROQ_API_KEY: '', OPENROUTER_API_KEY: '', CEREBRAS_API_KEY: '', MISTRAL_API_KEY: '', LLM_PROVIDER: '' }, stdio: ['ignore', 'pipe', 'pipe'] })
   let out = ''
   const port = await new Promise((resolve, reject) => {
     child.stdout.on('data', (c) => {

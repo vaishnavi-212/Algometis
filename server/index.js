@@ -7,18 +7,20 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { config, ROOT } from './config.js'
 import { createLLM } from './llm/index.js'
-import { createProfileStore } from './memory/store.js'
+import { createStorage, memoryStorage } from './storage/index.js'
 import { buildSolveGraph } from './agent/solveGraph.js'
-import { MemoryCheckpointer } from './agent/graphEngine.js'
 import { createHttpApp } from './http/app.js'
 import { createLogger } from './http/log.js'
 
-export function createApp({ llm, store, staticDir = path.join(ROOT, 'dist'), cfg = config, logger = createLogger({ level: cfg.logLevel }), now, rateLimiter } = {}) {
+export function createApp({ llm, store, storage, staticDir = path.join(ROOT, 'dist'), cfg = config, logger = createLogger({ level: cfg.logLevel }), now, rateLimiter } = {}) {
   llm ||= createLLM(cfg.llmChain, { ...cfg.llmRouter, log: (m) => logger.warn({ msg: m }) })
-  store ||= createProfileStore(cfg.dataDir, { limit: cfg.profileLimit, log: logger.event })
-  const checkpointer = new MemoryCheckpointer()
+  // v10: profiles, graph checkpoints and run traces come from one storage backend (SQLite or JSON).
+  // An explicitly given profile store (tests) gets in-memory checkpoints and traces.
+  storage ||= store ? memoryStorage({ profiles: store, checkpointTtlMs: cfg.checkpointTtlMs }) : createStorage({ kind: cfg.storage, dataDir: cfg.dataDir, profileLimit: cfg.profileLimit, checkpointTtlMs: cfg.checkpointTtlMs, maxRuns: cfg.runTraceLimit, log: logger.event })
+  store = storage.profiles
+  const checkpointer = storage.checkpointer
   const solveGraph = buildSolveGraph({ checkpointer })
-  return createHttpApp({ llm, store, solveGraph, checkpointer, staticDir, cfg, logger, now, rateLimiter })
+  return createHttpApp({ llm, store, storage, solveGraph, checkpointer, staticDir, cfg, logger, now, rateLimiter })
 }
 
 /** Graceful shutdown: stop accepting, close idle connections, force-close after a timer, flush the store. */
@@ -42,6 +44,7 @@ export function shutdown(server, { timeoutMs = config.shutdownTimeoutMs, logger 
         logger?.error({ msg: 'final store flush failed', error: e.message })
       }
       app.store.close?.()
+      app.storage?.close?.()
       resolve(ok)
     })
     server.closeIdleConnections?.()
