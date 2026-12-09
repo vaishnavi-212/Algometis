@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { delimit, validateArgs, DATA_RULE } from '../server/agents/safety.js'
 import { runToolLoop } from '../server/agent/toolLoop.js'
 import { ROUTER_SYSTEM, ANALYZER_SYSTEM, EXECUTOR_SYSTEM } from '../server/agent/prompts.js'
@@ -54,11 +55,19 @@ test('injection: tool arguments are schema-validated before the handler runs', a
 test('injection: the server never executes student code (no process spawning or eval in server/)', () => {
   const files = []
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') && files.push(path.join(d, e.name))))
-  walk(new URL('../server', import.meta.url).pathname)
+  // fileURLToPath, not URL.pathname: on Windows the pathname is /D:/..., which readdir cannot open.
+  walk(fileURLToPath(new URL('../server', import.meta.url)))
   for (const f of files) {
     const src = fs.readFileSync(f, 'utf8')
     assert.doesNotMatch(src, /child_process|\beval\s*\(|new Function\s*\(|node:vm|\bvm\.run/, f)
   }
+  assert.ok(files.length > 20, 'the walk found the server sources')
+})
+
+test('test helpers: a Windows file URL becomes a drive path, which URL.pathname does not give', () => {
+  const url = new URL('file:///D:/a/Algometis/server')
+  assert.equal(url.pathname, '/D:/a/Algometis/server') // what failed on the Windows CI job
+  assert.equal(fileURLToPath(url, { windows: true }), 'D:\\a\\Algometis\\server')
 })
 
 // ---------- v10 branch 4: the new agents ----------
