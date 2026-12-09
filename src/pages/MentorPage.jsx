@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { RecommendationCard } from '../components/RecommendationCard.jsx'
-import { TracePanel } from '../components/TracePanel.jsx'
+import { TracePanel, LiveTrace, nodeLabel } from '../components/TracePanel.jsx'
+import { eventToTrace, fromSupervisor } from '../agentEvents.js'
 import { Kicker, Icon } from '../components/ui.jsx'
 
 export const EXAMPLES = [
@@ -30,20 +31,37 @@ export function SolvePage({ store, setStore, health }) {
     if (box && (messages.length || busy)) box.scrollTop = box.scrollHeight
   }, [messages, busy])
 
+  const [live, setLive] = useState({ items: [], current: null })
   const send = async (msg) => {
     const m = (msg ?? text).trim()
     if (!m || busy) return
     setText('')
-    const tid = awaiting ? threadId : newThread()
+    const tid = awaiting ? threadId : null
     setStore((s) => ({ ...s, threadId: tid, messages: [...(awaiting ? s.messages : []), { role: 'me', text: m }], result: awaiting ? s.result : null }))
     setBusy(true)
-    try {
-      const r = await api.solve(tid, m)
+    setLive({ items: [], current: null })
+    const show = (r) => {
       if (r.status === 'clarify') {
-        setStore((s) => ({ ...s, awaiting: true, messages: [...s.messages, { role: 'agent', text: r.message, q: true }], partialTrace: r.trace }))
+        setStore((s) => ({ ...s, threadId: r.threadId || s.threadId, awaiting: true, messages: [...s.messages, { role: 'agent', text: r.message, q: true }], partialTrace: r.trace }))
       } else {
-        setStore((s) => ({ ...s, awaiting: false, messages: [...s.messages, { role: 'agent', text: r.message.replace(/\*\*/g, '') }], result: r }))
+        setStore((s) => ({ ...s, threadId: r.threadId || s.threadId, awaiting: false, messages: [...s.messages, { role: 'agent', text: r.message.replace(/\*\*/g, '') }], result: r }))
       }
+    }
+    try {
+      // v10: live progress through the Supervisor agent (POST /api/agent/stream)
+      let started = false
+      const final = await api.stream(tid, m, (ev) => {
+        started = true
+        if (ev.type === 'start' && ev.threadId) setStore((s) => ({ ...s, threadId: ev.threadId }))
+        if (ev.type === 'node') setLive((l) => ({ ...l, current: ev.node }))
+        const item = eventToTrace(ev)
+        if (item) setLive((l) => ({ current: l.current || item.node, items: [...l.items, item] }))
+      }).catch(async (e) => {
+        if (started || (e.status && e.status < 500 && e.status !== 404)) throw e
+        // the stream is unavailable (old server, proxy without streaming): the classic Solve endpoint
+        return { classic: await api.solve(tid || newThread(), m) }
+      })
+      show(final.classic || fromSupervisor(final))
     } catch (e) {
       setStore((s) => ({ ...s, awaiting: false, messages: [...s.messages, { role: 'agent', text: `Something went wrong: ${e.message}` }] }))
     } finally {
@@ -92,7 +110,7 @@ export function SolvePage({ store, setStore, health }) {
           ))}
           {busy && (
             <div className="working">
-              <span className="spinner" /> Agent working (memory → router → analyzer → tools → critic → explainer)…
+              <span className="spinner" /> Agent working (memory → router → analyzer → tools → critic → explainer)…{live.current ? ` now: ${nodeLabel(live.current)}` : ''}
             </div>
           )}
           <div ref={logEnd} />
@@ -116,6 +134,13 @@ export function SolvePage({ store, setStore, health }) {
             <strong>All AI providers are busy or unreachable right now</strong> (limits or errors). Answers use offline rules until one recovers; this is retried automatically. Open the AI status menu at the top for details.
           </div>
         )}
+        {busy && (
+          <div className="card">
+            <div className="card-b" style={{ paddingTop: 16 }}>
+              <LiveTrace items={live.items} current={live.current} />
+            </div>
+          </div>
+        )}
         {result?.status === 'done' && <RecommendationCard rec={result.recommendation} trace={result.trace} path={result.path} />}
         {result && result.status !== 'done' && (
           <div className="card">
@@ -126,6 +151,16 @@ export function SolvePage({ store, setStore, health }) {
                   Open the visualizer
                 </a>
               )}
+              {result.handoffs?.some((h) => h.agent === 'coach') && (
+                <a className="btn sm" href="#/coach" style={{ alignSelf: 'flex-start' }}>
+                  Open my learning plan
+                </a>
+              )}
+              {result.handoffs?.some((h) => h.agent === 'quiz') && (
+                <a className="btn sm" href="#/practice/quiz" style={{ alignSelf: 'flex-start' }}>
+                  Take the quiz
+                </a>
+              )}
               <details>
                 <summary className="tiny muted">How I decided</summary>
                 <TracePanel trace={result.trace || []} />
@@ -133,7 +168,7 @@ export function SolvePage({ store, setStore, health }) {
             </div>
           </div>
         )}
-        {!result && (
+        {!result && !busy && (
           <div className="card empty-state">
             <div>
               <h2>From a real problem to the right algorithm</h2>

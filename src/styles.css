@@ -902,3 +902,32 @@ button.status { background: transparent; cursor: pointer; font: inherit; font-si
 .review-disclaimer strong { color:var(--ink-2); }
 @media(max-width:1000px) { .review-input-grid { grid-template-columns:1fr; }.review-code { min-height:320px; }.agent-strip { grid-template-columns:repeat(2,minmax(0,1fr)); }.agent-progress { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:700px) { .code-review-page { padding-top:18px; }.review-hero { align-items:flex-start; flex-direction:column; }.review-hero-chip { align-self:flex-start; }.review-overview-grid,.metrics-grid,.alternatives-grid { grid-template-columns:1fr; }.summary-card { grid-column:auto; }.review-action-row { align-items:stretch; flex-direction:column; }.review-run { width:100%; }.agent-strip { grid-template-columns:1fr; }.agent-progress { grid-template-columns:1fr; }.results-title { align-items:flex-start; flex-direction:column; } }
+
+/* ---------- v10 additions: live agent progress, Coach, Teacher, first-visit tour (existing rules unchanged) ---------- */
+.live-trace { display: grid; gap: var(--s3); }
+.trace .kind.handoff { background: var(--accent-soft); color: var(--accent-strong); }
+.coach-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: var(--s4); align-items: start; }
+@media (max-width: 900px) { .coach-grid { grid-template-columns: minmax(0, 1fr); } }
+.coach-plan { list-style: none; margin: 0; padding: 0; }
+.coach-plan .step-index { flex: none; }
+.tour { position: fixed; right: var(--s5); bottom: var(--s5); z-index: 60; width: min(360px, calc(100vw - 2 * var(--s4))); display: grid; gap: var(--s2); padding: var(--s4) var(--s5); background: var(--card); color: var(--ink); border: 1px solid var(--accent-line); border-radius: var(--r-card); box-shadow: var(--shadow); }
+.tour-title { font-size: 16px; margin: 0; }
+@media (max-width: 700px) { .tour { right: var(--s3); bottom: var(--s3); } }
+/* v10 nav: the new pages' links. Inline on wide screens (≥1400px) and on phones (≤700px, where the links row
+   already scrolls); between those, inside a "More" menu, and the existing nav is tightened slightly so it
+   fits the viewport (branch 2 already overflowed by 74px at 1024px). */
+.nav-more { display: none; position: relative; align-items: center; height: 100%; }
+.nav-more > button { display: flex; align-items: center; gap: 4px; height: 100%; padding: 0 var(--s3); background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--ink-2); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+.nav-more > button:hover, .nav-more > button[aria-expanded='true'] { color: var(--ink); }
+.nav-more > button.active { color: var(--ink); border-bottom-color: var(--accent); }
+.nav-more-pop { left: 0; right: auto; width: 180px; display: grid; gap: 2px; }
+.nav-more-pop a { display: block; padding: var(--s2) var(--s3); border-radius: 6px; color: var(--ink-2); font-size: 14px; }
+.nav-more-pop a:hover, .nav-more-pop a.active { background: var(--card-2); color: var(--ink); }
+@media (min-width: 701px) and (max-width: 1399px) { .nav-links a.v10 { display: none; } .nav-more { display: flex; } }
+@media (min-width: 701px) and (max-width: 1279px) { .nav-in { gap: var(--s4); } .nav-links a, .nav-more > button { padding: 0 var(--s2); } }
+@media (min-width: 701px) and (max-width: 1279px) { .nav-links a, .nav-more > button { white-space: nowrap; } }
+@media (min-width: 961px) and (max-width: 1100px) { .search-wrap { display: none; } }
+@media (min-width: 701px) and (max-width: 900px) { .nav-in { gap: var(--s3); } .nav-links a, .nav-more > button { padding: 0 6px; } }
+@media (min-width: 1101px) and (max-width: 1279px) { .search-wrap input { width: 200px; } }
+@media (min-width: 701px) and (max-width: 860px) { .nav-in > .appearance.hide-sm { display: none; } }
+@media (min-width: 701px) and (max-width: 1279px) { .nav-in > .icon-btn, .nav-in > .appearance > .icon-btn { flex: none; } }

@@ -8,6 +8,9 @@ import { SolvePage as CodeReviewPage } from './pages/CodeReviewPage.jsx'
 import { VisualizePage } from './pages/VisualizePage.jsx'
 import { PracticePage } from './pages/PracticePage.jsx'
 import { ErrorBoundary } from './components/ErrorBoundary.jsx'
+import { CoachPage } from './pages/CoachPage.jsx'
+import { TeacherPage } from './pages/TeacherPage.jsx'
+import { FirstVisitTour } from './components/Tour.jsx'
 
 function useHashRoute() {
   const parse = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)
@@ -54,8 +57,15 @@ export function App() {
   } else if (page === 'visualize') {
     nav = 'explore'
     content = <VisualizePage algoId={params[0]} mode={params[1] || 'solo'} withId={params[2]} />
-  } else if (page === 'practice') content = <PracticePage game={params[0]} />
-  else {
+  } else if (page === 'practice') content = <PracticePage game={params[0]} algoId={params[1]} />
+  // v10: the Coach agent and the Teacher agent (admin only; the server enforces ADMIN_TOKEN)
+  else if (page === 'coach' || page === 'plan') {
+    nav = 'coach'
+    content = <CoachPage />
+  } else if (page === 'teacher') {
+    nav = 'teacher'
+    content = <TeacherPage />
+  } else {
     nav = 'home'
     content = <HomePage />
   }
@@ -69,6 +79,7 @@ export function App() {
         </ErrorBoundary>
       </main>
       <Footer />
+      <FirstVisitTour />
     </>
   )
 }
