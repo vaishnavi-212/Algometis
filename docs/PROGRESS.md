@@ -38,7 +38,8 @@
   - Benchmarks v9 → v10: `docs/bench/v10-final.json`. The agent endpoints are slower (analyze-code −87 %, solve −35 %, tutor −17 %); reasons are in ENGINEERING_REPORT.
 
 ## Next
-- Clean-clone check, then open PR #5.
+- All five PRs are open and ready for review. Nothing is merged and nothing was pushed to `main` (still `b111fb0`).
+- Clean-clone check done (npm ci, build, 185 tests, inventory, eval 70/70, start, API/UI smoke test: all OK).
 - After the owner merges all five (in order, each with "Create a merge commit"), the owner tags `v9.0.0` on PR #2's merge commit and `v10.0.0` on PR #5's.
 
 ## PR links
@@ -46,6 +47,20 @@
 2. https://github.com/vaishnavi-212/Algometis/pull/2 (`v9/2-performance-algorithms`)
 3. https://github.com/vaishnavi-212/Algometis/pull/3 (`v10/3-foundation-orchestration`)
 4. https://github.com/vaishnavi-212/Algometis/pull/4 (`v10/4-agents-safety`)
+5. https://github.com/vaishnavi-212/Algometis/pull/5 (`v10/5-ui-docs-release`)
+
+## Final results (all from commands run in this session)
+- Tests: 45 (baseline) → 185, all passing (`npm test`).
+- Inventory: 0 items removed. Files 78 → 164, routes 9 → 12, nav links 5 → 7, API endpoints 9 → 22, npm scripts 6 → 12, CSS selectors 534 → 552, tests 45 → 185.
+- Evals (mock): baseline 44/52 (84.6 %) → final 70/70; the 52 baseline cases now pass 52/52.
+- Benchmarks v9 → v10 (req/s): health +19 %, catalog +5 %, `/` −8 %, app.js +26 %, app.js br +5 %, rescore −9 %, solve −35 %, tutor −17 %, analyze-code −87 % (`docs/bench/v10-final.json`; v8 → v9 numbers are in ENGINEERING_REPORT).
+- Walkthrough 89/89, 0 CSP violations; axe totals unchanged from v9.
+
+## Not done / risks
+- No live (keyed) evals were run; only mock mode.
+- AST-based C analysis and sandboxed execution: not done (recommendations only). Matrix chain multiplication: not done (optional).
+- The nav bar changes at 701–1399 px (a "More" menu holds the new links), so screenshots there differ from branch 2.
+- The agent endpoints are slower than in v9 because of the extra agent work (see above).
 
 ## Open questions
 (none)
