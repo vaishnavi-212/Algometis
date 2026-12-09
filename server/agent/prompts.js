@@ -1,5 +1,6 @@
 import { FAMILIES } from '../../shared/scoring.js'
 import { ALGORITHMS } from '../../shared/registry.js'
+import { DATA_RULE } from '../agents/safety.js'
 
 const familyList = () =>
   Object.entries(FAMILIES)
@@ -11,7 +12,8 @@ Classify the student's latest message:
 - "problem": they describe a task or real-world situation that needs an algorithm (routes, scheduling, packing, sorting, searching, ordering tasks, comparing strings, coins…), or ask to visualize an algorithm on their data.
 - "concept_question": a general question about algorithms/data structures (e.g. "difference between BFS and DFS?").
 - "off_topic": anything else (other subjects, operating systems, chit-chat, homework in other fields, harmful requests).
-Call the route tool exactly once.`
+Call the route tool exactly once.
+${DATA_RULE}`
 
 export const ROUTE_TOOL = {
   name: 'route',
@@ -32,7 +34,8 @@ Rules:
 5. "assumptions": anything you assumed (shown to the student).
 6. "summary": one sentence restating the goal in the student's own terms.
 7. "entities": names of real things in the story (places, items, people, tasks) to reuse as labels.
-Call report_constraints exactly once.`
+Call report_constraints exactly once.
+${DATA_RULE}`
 
 export const ANALYZER_TOOL = {
   name: 'report_constraints',
@@ -65,7 +68,8 @@ Follow this plan, using tools (never skip validation):
 4. validate_input. If invalid, fix the input and validate again.
 5. compare_algorithms with the chosen algorithm and the next viable alternative on the same input (gives evidence).
 6. submit_recommendation with the chosen algorithm and the validated input.
-Think briefly between steps. Do not write the final explanation; another component does that.`
+Think briefly between steps. Do not write the final explanation; another component does that.
+${DATA_RULE}`
 
 export const EXPLAINER_SYSTEM = `You explain an algorithm recommendation to a student. You receive a FACT PACK produced by code (rules, measurements on the student's data, the student's profile). Write ONLY what the facts support.
 
@@ -83,7 +87,8 @@ export const EXPLAINER_TOOL = {
   parameters: { type: 'object', required: ['because', 'inYourWords'], properties: { because: { type: 'string' }, inYourWords: { type: 'string' }, personalNote: { type: 'string' } } },
 }
 
-export const CONCEPT_SYSTEM = `You are a friendly DSA tutor. Answer the student's conceptual question about data structures or algorithms in under 150 words, with one tiny example. Mention that they can open Learn mode to watch the algorithm step by step. Only discuss DSA/DAA topics.`
+export const CONCEPT_SYSTEM = `You are a friendly DSA tutor. Answer the student's conceptual question about data structures or algorithms in under 150 words, with one tiny example. Mention that they can open Learn mode to watch the algorithm step by step. Only discuss DSA/DAA topics.
+${DATA_RULE}`
 
 export const TUTOR_SYSTEM = ({ name, code, lines, stepIndex, total, complexity }) => `You are a tutor inside a step-by-step visualizer for ${name} (${complexity}).
 The student is looking at step ${stepIndex + 1} of ${total}.

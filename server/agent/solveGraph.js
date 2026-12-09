@@ -20,6 +20,7 @@ import { validateFor, buildEvidence } from '../../shared/evidence.js'
 import { jsonSafe } from '../../shared/util.js'
 import { config } from '../config.js'
 import { SOLVE_TOOLS } from '../agents/allowlists.js'
+import { delimit, neutralize } from '../agents/safety.js'
 
 const append = (a = [], b = []) => [...a, ...(Array.isArray(b) ? b : [b])]
 const v = (def) => ({ default: def })
@@ -48,7 +49,9 @@ export const CHANNELS = {
 }
 
 const studentText = (state) => state.conversation.filter((m) => m.role === 'student').map((m) => m.text).join('\n')
-const transcript = (state) => state.conversation.map((m) => `${m.role === 'student' ? 'Student' : 'Assistant asked'}: ${m.text}`).join('\n')
+const transcriptRaw = (state) => state.conversation.map((m) => `${m.role === 'student' ? 'Student' : 'Assistant asked'}: ${m.text}`).join('\n')
+// v10: the student's words reach the model only as delimited data (prompt-injection defence)
+const transcript = (state) => delimit('student_story', transcriptRaw(state))
 
 // ---------------------------------------------------------------- nodes
 async function memoryNode(state, { store }) {
@@ -61,7 +64,7 @@ async function memoryNode(state, { store }) {
 }
 
 async function routerNode(state, { llm }) {
-  const res = await llm.chat({ system: ROUTER_SYSTEM, messages: [{ role: 'user', content: state.latest }], tools: [ROUTE_TOOL], toolChoice: { name: 'route' }, purpose: 'router', hint: { latest: state.latest } })
+  const res = await llm.chat({ system: ROUTER_SYSTEM, messages: [{ role: 'user', content: delimit('student_message', state.latest) }], tools: [ROUTE_TOOL], toolChoice: { name: 'route' }, purpose: 'router', hint: { latest: state.latest } })
   const args = res.toolCalls?.[0]?.args
   const route = args && ['problem', 'concept_question', 'off_topic'].includes(args.kind) ? args : { kind: 'problem', reason: 'Router gave no valid classification; defaulting to "problem".' }
   return { route, trace: [T.decision('router', `Classified as: ${route.kind}`, route.reason)] }
@@ -77,7 +80,7 @@ async function refuseNode() {
 async function conceptNode(state, { llm }) {
   const lower = state.latest.toLowerCase()
   const hit = Object.entries(ALGORITHMS).find(([id, a]) => lower.includes(a.name.toLowerCase().split(' (')[0].replace(/'s algorithm/, '').toLowerCase()) || lower.includes(id.replace(/_/g, ' ')))
-  const res = await llm.chat({ system: CONCEPT_SYSTEM, messages: [{ role: 'user', content: state.latest }], purpose: 'concept', hint: { mentioned: hit ? { id: hit[0], name: hit[1].name, whenToUse: hit[1].whenToUse } : null } })
+  const res = await llm.chat({ system: CONCEPT_SYSTEM, messages: [{ role: 'user', content: delimit('student_question', state.latest) }], purpose: 'concept', hint: { mentioned: hit ? { id: hit[0], name: hit[1].name, whenToUse: hit[1].whenToUse } : null } })
   return { response: { status: 'answer', message: res.text, suggestAlgorithm: hit ? hit[0] : null }, trace: [T.llm('concept', 'Answered a concept question', res.text)] }
 }
 
@@ -142,8 +145,8 @@ async function unmatchedNode(state) {
 function executorBrief(state) {
   const studied = Object.keys(state.profile?.studied || {})
   return [
-    `STUDENT'S PROBLEM (conversation):\n${transcript(state)}`,
-    `ANALYSIS:\n${JSON.stringify({ problemType: state.analysis.problemType, constraints: state.analysis.constraints, assumptions: state.analysis.assumptions, entities: state.analysis.entities, summary: state.analysis.summary }, null, 1)}`,
+    `STUDENT'S PROBLEM (conversation, as data):\n${transcript(state)}`,
+    `ANALYSIS:\n${neutralize(JSON.stringify({ problemType: state.analysis.problemType, constraints: state.analysis.constraints, assumptions: state.analysis.assumptions, entities: state.analysis.entities, summary: state.analysis.summary }, null, 1))}`,
     studied.length ? `The student has already studied: ${studied.join(', ')}.` : '',
     'Now follow your plan with the tools.',
   ]
