@@ -279,7 +279,12 @@ function whyNot(scoring, chosen) {
 
 async function finalizeNode(state, { store }) {
   const A = ALGORITHMS[state.chosen]
-  store.recordRecommendation(state.studentId, state.chosen, state.analysis.summary || state.latest)
+  let saved = true
+  try {
+    store.recordRecommendation(state.studentId, state.chosen, state.analysis.summary || state.latest)
+  } catch (e) {
+    saved = false // memory is best-effort (e.g. PROFILE_LIMIT reached): the answer is still returned
+  }
   const response = {
     status: 'done',
     message: `I recommend **${A.name}**. ${state.explanation.because}`,
@@ -304,7 +309,7 @@ async function finalizeNode(state, { store }) {
       critic: { ok: state.critique?.ok ?? false, revisions: state.revisions, repaired: !state.critique?.ok },
     }),
   }
-  return { response, trace: [T.memory('finalize', 'Saved recommendation to long-term memory', { algoId: state.chosen })] }
+  return { response, trace: [T.memory('finalize', saved ? 'Saved recommendation to long-term memory' : 'Could not save to long-term memory (profile limit reached)', { algoId: state.chosen })] }
 }
 
 // ---------------------------------------------------------------- wiring
