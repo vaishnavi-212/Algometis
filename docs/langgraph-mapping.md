@@ -41,6 +41,25 @@ START → memory → router ─┬─ off_topic ────────► refu
                                                                          └───────────────────────────┘ still bad ► repair → explainer
 ```
 
+Branch 4 adds one node between the executor and the critic: **faithfulness** (the Faithfulness critic
+agent, `server/agents/faithfulness.js`). It runs a small tool loop of its own and can send the
+executor back exactly once; in LangGraph terms it is a node with a conditional edge:
+
+```
+executor → faithfulness ─┬─ revise (once) ─► executor
+                         └─ ok ────────────► critic
+```
+
+```js
+g.addNode('faithfulness', faithfulnessNode)
+ .addEdge('executor', 'faithfulness')
+ .addConditionalEdges('faithfulness', (s) => (s.faithfulness?.verdict === 'revise' && !s.faithfulness.answered ? 'executor' : 'critic'))
+```
+
+The other branch 4 agents (Code Review, Coach, Quiz, Teacher) are single ReAct loops
+(`runToolLoop`), the equivalent of LangGraph's prebuilt `createReactAgent` with a tool allowlist and
+a finishing tool whose result is checked by a deterministic verifier.
+
 A LangGraph port would keep the same nodes and edges, one to one:
 
 ```js
