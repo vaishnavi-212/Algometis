@@ -116,3 +116,30 @@ export function validateName(body) {
   if (v !== undefined && v !== null && typeof v !== 'string') throw badRequest('name must be a string')
   return { name: typeof v === 'string' ? v : null }
 }
+
+/**
+ * v10 Supervisor / stream: { message, studentId?, threadId?, code?, question?, context?: { algoId, input, stepIndex } }.
+ * The message may be up to 50,000 characters when it carries C code (same limit as Code Review).
+ */
+export function validateSupervisor(body) {
+  requireObject(body)
+  const code = optString(body, 'code', 50000).trim()
+  const message = optString(body, 'message', code ? 12000 : 52000).trim()
+  if (!message && !code) throw badRequest('message is required')
+  let threadId = null
+  if (body.threadId !== undefined && body.threadId !== null && body.threadId !== '') {
+    if (typeof body.threadId !== 'string' || !THREAD_RE.test(body.threadId)) throw badRequest('threadId must match [A-Za-z0-9_.:-]{1,80}')
+    threadId = body.threadId
+  }
+  const attachments = {}
+  if (code) Object.assign(attachments, { code, question: optString(body, 'question', 12000).trim() || message })
+  if (body.context !== undefined && body.context !== null) {
+    if (!isObj(body.context)) throw badRequest('context must be an object')
+    const c = body.context
+    if (c.algoId !== undefined && typeof c.algoId !== 'string') throw badRequest('context.algoId must be a string')
+    if (c.input !== undefined && c.input !== null && !isObj(c.input)) throw badRequest('context.input must be an object')
+    if (c.stepIndex !== undefined && (typeof c.stepIndex !== 'number' || !Number.isFinite(c.stepIndex))) throw badRequest('context.stepIndex must be a number')
+    if (c.algoId) Object.assign(attachments, { algoId: c.algoId.slice(0, 40), input: c.input ?? null, stepIndex: Math.max(0, Math.floor(c.stepIndex || 0)) })
+  }
+  return { message: message || 'Review this C program.', threadId, attachments, studentId: studentIdOf(body) }
+}
