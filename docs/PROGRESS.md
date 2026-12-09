@@ -7,10 +7,10 @@
 `v9/1-security-reliability`
 
 ## Done
-- Inventory check (`npm run check:inventory`) and baseline `docs/inventory-baseline.json`.
+- Branch 1 complete: inventory check, audit (`docs/v9-audit.md`), baseline bench, HTTP layer, store, security, validation, rate limits, deadline, threads, observability, .env parsing, 26 new tests (71 total).
 
 ## Next
-- Audit, baseline benchmarks, HTTP layer.
+- Branch 2: counting mode, MinHeap, static delivery, h1/fonts, e2e/screenshots, benchmarks, docs.
 
 ## PR links
 (none yet)
