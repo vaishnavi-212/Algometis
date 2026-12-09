@@ -30,7 +30,7 @@ const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
 async function startServer(checkout) {
   const port = await freePort()
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'bench-data-'))
-  const env = { ...CLEAN_ENV, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: data, LOG_LEVEL: 'silent', RATE_LIMIT_MAX: '100000000', RATE_LIMIT_DISABLED: '1', NODE_ENV: 'production' }
+  const env = { ...CLEAN_ENV, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: data, LOG_LEVEL: 'silent', RATE_LIMIT_MAX: '100000000', RATE_LIMIT_RESCORE_MAX: '100000000', RATE_LIMIT_WRITE_MAX: '100000000', NODE_ENV: 'production' }
   const proc = spawn(process.execPath, ['server/index.js'], { cwd: checkout, env, stdio: ['ignore', 'pipe', 'pipe'] })
   proc.stdout.on('data', () => {})
   proc.stderr.on('data', () => {})
@@ -77,7 +77,7 @@ async function micro(checkout) {
     const store = createProfileStore(dir)
     for (let i = 0; i < 20000; i++) { store.recordStudied('s_' + i, 'bubble_sort'); store.recordRecommendation('s_' + i, 'dijkstra', 'route problem ' + i) }
     if (store.flush) await store.flush()
-    const t0 = process.hrtime.bigint(); for (let i = 0; i < 5; i++) await store.flush(); res['profileSave20k_ms'] = Math.round(Number(process.hrtime.bigint() - t0) / 1e6 / 5 * 100) / 100
+    const t0 = process.hrtime.bigint(); for (let i = 0; i < 5; i++) { store.recordStudied('s_' + i, 'dfs'); await store.flush() } res['profileSave20k_ms'] = Math.round(Number(process.hrtime.bigint() - t0) / 1e6 / 5 * 100) / 100
     res['profileFileBytes20k'] = fs.statSync(path.join(dir, 'profiles.json')).size
     // event-loop block during a save: how long a timer scheduled before save is delayed
     store.recordStudied('s_x', 'bubble_sort')
@@ -115,6 +115,7 @@ if (!compareDir) {
     const before = await runLoad({ url: `http://127.0.0.1:${a.port}${e.path}`, method: e.method, headers: e.headers, body: e.body, concurrency, durationMs: seconds * 1000 })
     const after = await runLoad({ url: `http://127.0.0.1:${b.port}${e.path}`, method: e.method, headers: e.headers, body: e.body, concurrency, durationMs: seconds * 1000 })
     result.http[e.name] = { before, after }
+    for (const [k, r] of Object.entries({ before, after })) if (Object.keys(r.statuses).some((s) => s !== '200')) console.warn(`  WARNING ${e.name} ${k}: non-200 statuses ${JSON.stringify(r.statuses)}`)
     console.log(e.name.padEnd(30), `before ${before.rps} rps p50 ${before.p50} p99 ${before.p99} | after ${after.rps} rps p50 ${after.p50} p99 ${after.p99}`)
   }
   await a.stop()
