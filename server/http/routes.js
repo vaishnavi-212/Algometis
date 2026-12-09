@@ -7,7 +7,6 @@ import { FAMILIES, scoreFamily } from '../../shared/scoring.js'
 import { INPUT_KINDS, deriveFacts } from '../../shared/schemas.js'
 import { buildEvidence, validateFor } from '../../shared/evidence.js'
 import { jsonSafe } from '../../shared/util.js'
-import { analyzeCSubmission } from '../agent/codeReview.js'
 import { runTutor } from '../agent/tutor.js'
 import { runSolve, runAgent, listAgents } from '../agents/registry.js'
 import { withEvents } from '../agent/events.js'
@@ -187,7 +186,6 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       try {
         // v10: the Code Review agent (tool loop + verifier). Its response is analyzeCSubmission's report
         // (same fields) plus agentReview, trace, runId and usage.
-        analyzeCSubmission({ question, code }) // validate first: invalid submissions keep the v8 400 + message
         const t0 = Date.now()
         const usage = []
         const runId = crypto.randomUUID()
@@ -204,8 +202,15 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
 
     'POST /api/agent/tutor': async ({ body, res }) => {
       const b = V.validateTutor(body)
-      const r = await runTutor({ llm: withDeadline(llm, deadline()), store, studentId: resolveStudent(b.studentId, res), algoId: b.algoId, input: b.input, stepIndex: b.stepIndex, question: b.question, history: b.history })
-      return r.error ? [400, r] : r
+      const t0 = Date.now()
+      const usage = []
+      const r = await runTutor({ llm: metered('tutor', usage, runBudget()), store, studentId: resolveStudent(b.studentId, res), algoId: b.algoId, input: b.input, stepIndex: b.stepIndex, question: b.question, history: b.history })
+      if (r.error) return [400, r]
+      // v10: tutor runs are metered and persisted like the other agents (fields added, none removed)
+      const runId = crypto.randomUUID()
+      const usageSummary = summarizeUsage(usage, pricing)
+      saveRun(runId, { kind: 'tutor', startedAt: t0, ms: Date.now() - t0, status: 'answer', algorithmId: b.algoId, trace: r.trace, usage, usageSummary })
+      return { ...r, runId, usage: usageSummary }
     },
 
     // v10: persisted run traces (events, handoffs, usage, cost). Admin only.

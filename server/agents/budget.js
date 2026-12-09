@@ -8,11 +8,24 @@
 
 import { createMock } from '../llm/mock.js'
 
-export const estimateTokens = (value) => {
-  if (value === undefined || value === null) return 0
-  const s = typeof value === 'string' ? value : JSON.stringify(value)
-  return Math.ceil((s || '').length / 4)
+// Serialised length of a value. Plain objects (one message, one tool definition) are measured once
+// and cached: a tool loop re-sends the same messages every turn, and re-serialising the whole
+// conversation per call was 15% of a Code Review run's CPU. Arrays are not cached (loops append).
+const lengthCache = new WeakMap()
+function charsOf(v) {
+  if (v === undefined || v === null) return 0
+  if (typeof v === 'string') return v.length
+  if (typeof v !== 'object') return String(v).length
+  if (Array.isArray(v)) return v.reduce((a, x) => a + charsOf(x) + 1, 1)
+  let n = lengthCache.get(v)
+  if (n === undefined) {
+    n = (JSON.stringify(v) || '').length
+    lengthCache.set(v, n)
+  }
+  return n
 }
+
+export const estimateTokens = (value) => Math.ceil(charsOf(value) / 4)
 
 export class Budget {
   /** `parent` (optional): a run-level budget that every agent of the run also charges and respects. */

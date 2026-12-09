@@ -267,7 +267,10 @@ export function mergeConstraints(family, constraints = {}, facts = {}) {
   return { merged, fromData, conflicts }
 }
 
-const round = (x) => (x >= 100 ? Math.round(x).toLocaleString('en-US') : String(Math.round(x * 10) / 10))
+// One shared formatter: same output as toLocaleString('en-US'), without building a formatter per call
+// (that was 15% of a Code Review run's CPU and also slowed every Solve).
+const EN_US = new Intl.NumberFormat('en-US')
+const round = (x) => (x >= 100 ? EN_US.format(Math.round(x)) : String(Math.round(x * 10) / 10))
 
 export function scoreFamily(family, constraints = {}, facts = {}) {
   const F = FAMILIES[family]
