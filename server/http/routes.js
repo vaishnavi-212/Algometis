@@ -168,7 +168,16 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       const { question, code, studentId: rawId } = V.validateAnalyzeCode(body)
       const studentId = resolveStudent(rawId, res)
       try {
-        return analyzeCSubmission({ question, code })
+        // v10: the Code Review agent (tool loop + verifier). Its response is analyzeCSubmission's report
+        // (same fields) plus agentReview, trace, runId and usage.
+        analyzeCSubmission({ question, code }) // validate first: invalid submissions keep the v8 400 + message
+        const t0 = Date.now()
+        const usage = []
+        const runId = crypto.randomUUID()
+        const { result } = await runAgent('code_review', { question, code }, { llm: withDeadline(llm, deadline()), baseLlm: llm, store, studentId, usage, runBudget: runBudget() })
+        const usageSummary = summarizeUsage(usage, pricing)
+        saveRun(runId, { kind: 'code_review', startedAt: t0, ms: Date.now() - t0, status: result.status, detected: result.agentReview?.detected?.id ?? null, recommended: result.agentReview?.recommendation?.best ?? null, toolSteps: result.agentReview?.toolSteps, trace: result.trace, usage, usageSummary })
+        return { ...result, runId, usage: usageSummary }
       } catch (e) {
         // analyzeCSubmission throws plain Errors only for invalid submissions (v8 behaviour: 400 + message)
         if (e instanceof Error && /required|too large/i.test(e.message)) return [400, { error: e.message }]

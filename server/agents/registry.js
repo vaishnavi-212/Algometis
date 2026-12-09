@@ -5,12 +5,14 @@
 //
 // Solve, Tutor and Code Review are wrapped without changing their behaviour: run() calls the same
 // code the classic endpoints call (the Solve endpoint itself now goes through runSolve below).
+// Branch 4: Code Review became a tool-loop agent (codeReviewAgent.js); its response is the old
+// analyzeCSubmission report plus an `agentReview` section.
 
 import crypto from 'node:crypto'
 import { Command } from '../agent/graphEngine.js'
 import { buildSolveGraph, freshInput } from '../agent/solveGraph.js'
 import { runTutor } from '../agent/tutor.js'
-import { analyzeCSubmission } from '../agent/codeReview.js'
+import { runCodeReviewAgent, CODE_REVIEW_SYSTEM } from './codeReviewAgent.js'
 import { EXECUTOR_SYSTEM, TUTOR_SYSTEM } from '../agent/prompts.js'
 import { config } from '../config.js'
 import { Budget, meteredLLM } from './budget.js'
@@ -90,13 +92,13 @@ export const AGENTS = {
     id: 'code_review',
     name: 'C Code Review agent',
     role: 'Statically reviews a student C program against the assignment: detects the algorithm, estimates complexity and memory, flags unsafe patterns, recommends a better algorithm. Never compiles or runs the code.',
-    systemPrompt: 'Static analysis pipeline (no LLM in this version).',
+    systemPrompt: CODE_REVIEW_SYSTEM,
     tools: CODE_REVIEW_TOOLS,
-    budgets: { maxTurns: 1, maxCalls: 0, maxTokens: 0, timeMs: 10000 },
-    memory: { shortTerm: 'None (one submission at a time).', longTerm: 'None in this version.' },
-    verifier: 'Confidence labels on every metric; estimates are separated from facts.',
-    offline: 'The static pipeline itself (analyzeCSubmission) is the offline path.',
-    run: async (task) => analyzeCSubmission({ question: task.question, code: task.code }),
+    budgets: { maxTurns: 10, maxCalls: 12, maxTokens: 40000, timeMs: 30000 },
+    memory: { shortTerm: 'Tool results of this review (the loop reads them before explaining).', longTerm: 'Last 20 reviews per student (detected algorithm, issue kinds): repeated mistakes are flagged as recurring.' },
+    verifier: 'Deterministic verifier on explain_for_student: no complexity that no tool reported, the recommended algorithm is named, no claim that the code ran; one revision, then the rule-based explanation. Confidence labels on every metric.',
+    offline: 'The static pipeline (analyzeCSubmission) plus a fixed tool plan in server/llm/mock.js; the explanation is composed from tool results.',
+    run: (task, ctx) => runCodeReviewAgent({ question: task.question, code: task.code }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId, budget: ctx.budget }),
   }),
 }
 

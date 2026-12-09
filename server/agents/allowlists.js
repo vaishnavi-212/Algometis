@@ -4,8 +4,8 @@
 export const SOLVE_TOOLS = ['extract_data_from_story', 'search_catalog', 'get_input_schema', 'validate_input', 'run_algorithm', 'compare_algorithms', 'submit_recommendation']
 export const TUTOR_TOOLS = ['get_step', 'find_steps', 'jump_to_step', 'run_with_custom_input', 'get_algorithm_info']
 export const SUPERVISOR_TOOLS = ['handoff_to', 'ask_student', 'finish']
-// The C Code Review pipeline is not an LLM tool loop yet (v10 branch 4 turns its stages into tools).
-export const CODE_REVIEW_TOOLS = []
+// The C Code Review pipeline's stages as tools (v10 branch 4). The code itself is never a tool argument.
+export const CODE_REVIEW_TOOLS = ['detect_algorithm', 'analyze_complexity', 'find_unsafe_patterns', 'variable_memory_report', 'recommend_better_algorithm', 'link_to_visualizer', 'explain_for_student']
 
 /** Which specialists the Supervisor may hand off to. */
 export const SPECIALISTS = ['solve', 'tutor', 'code_review']

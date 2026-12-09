@@ -75,6 +75,20 @@ function analyze(conversationText, pending = []) {
   return { problemType: family, constraints, missing, assumptions, summary: conversationText.split('\n')[0].slice(0, 300), entities: [] }
 }
 
+/** v10: the same rules, exported for agents that need constraints from text offline (Code Review). */
+export const analyzeStory = (text) => analyze(String(text || ''), [])
+
+// v10: deterministic tool plans for the new agents. Each step looks at which tools already
+// returned results and calls the next one; it ends with the agent's finishing tool.
+function codeReviewStep(hint) {
+  const r = hint.results || {}
+  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${Object.keys(r).length}_${hint.verifierAttempts || 0}`, name, args }] })
+  for (const name of ['detect_algorithm', 'analyze_complexity', 'find_unsafe_patterns', 'variable_memory_report', 'recommend_better_algorithm']) if (!r[name]) return call(name)
+  const linkId = r.recommend_better_algorithm.best || r.detect_algorithm.id
+  if (linkId && !r.link_to_visualizer) return call('link_to_visualizer', { algorithmId: linkId })
+  return call('explain_for_student', { explanation: hint.composed })
+}
+
 const lastUserIndex = (messages) => {
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'user') return i
   return -1
@@ -180,6 +194,8 @@ export function createMock() {
           return tutorStep(messages, hint)
         case 'supervisor':
           return supervisorStep(hint)
+        case 'code_review':
+          return codeReviewStep(hint)
         default:
           return { text: 'OK.', toolCalls: [] }
       }

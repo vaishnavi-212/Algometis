@@ -16,17 +16,23 @@ function complexity(code) {
   const nested = /for\s*\([^)]*\)[\s\S]{0,180}?for\s*\(/.test(code) || /while\s*\([^)]*\)[\s\S]{0,180}?while\s*\(/.test(code)
   if (/\bmerge\s*\(/i.test(code) || /mid\s*=\s*\([^;]+\)\s*\/\s*2/.test(code)) return { time: 'O(n log n) — likely divide-and-conquer', space: 'O(n) — likely auxiliary array', confidence: 'medium' }
   if (/\bquickSort\b|\bpartition\s*\(/i.test(code)) return { time: 'Average O(n log n), worst O(n²)', space: 'O(log n) average recursion stack; O(n) worst', confidence: 'high' }
+  // v10 fix: a loop that halves a [lo, hi] range around mid is O(log n), not O(n) (checked before loop counting)
+  if (/\b(lo|low|left|l)\s*<=\s*(hi|high|right|r)\b/i.test(code) && /\bmid\s*=/.test(code) && /\b(lo|low|left|l)\s*=\s*mid\s*\+\s*1|\b(hi|high|right|r)\s*=\s*mid\s*-\s*1/i.test(code) && !nested) return { time: 'O(log n) — binary-search (halving) pattern', space: 'O(1) iterative / O(log n) recursive', confidence: 'medium' }
   if (nested || loops >= 2) return { time: 'O(n²) — nested-loop pattern detected', space: 'O(1) auxiliary (if no dynamic allocation)', confidence: 'medium' }
   if (loops === 1) return { time: 'O(n) — one loop detected', space: 'O(1) auxiliary (if no dynamic allocation)', confidence: 'medium' }
   if (/\b(binarySearch|binary_search)\b/i.test(code)) return { time: 'O(log n) — binary-search pattern', space: 'O(1) iterative / O(log n) recursive', confidence: 'medium' }
   return { time: 'Not confidently inferred from syntax', space: 'Requires deeper data-flow analysis', confidence: 'low' }
 }
+const ADJACENT_COMPARE = /\b(\w+)\s*\[\s*(\w+)\s*\]\s*[<>]=?\s*\1\s*\[\s*\2\s*\+\s*1\s*\]/
+const ADJACENT_SWAP = /\b(\w+)\s*\[\s*(\w+)\s*\]\s*=\s*\1\s*\[\s*\2\s*\+\s*1\s*\]/
 function detectAlgorithm(code) {
   const c = code.toLowerCase()
   if (/merge\s*\(|mergesort|merge_sort/.test(c)) return SORTS.find(x => x.id === 'merge')
   if (/partition\s*\(|quicksort|quick_sort/.test(c)) return SORTS.find(x => x.id === 'quick')
   if (/heapify|heapsort|heap_sort/.test(c)) return SORTS.find(x => x.id === 'heap')
   if (/bubble.?sort|swapped|\btemp\b/.test(c) && /\[[^\]]+\]\s*[<>]=?\s*[^;]+\[[^\]]+\]/.test(c)) return SORTS.find(x => x.id === 'bubble')
+  // v10 fix: bubble sort with any temp name (e.g. t): adjacent elements a[j] > a[j+1] compared, then swapped
+  if (ADJACENT_COMPARE.test(c) && ADJACENT_SWAP.test(c)) return SORTS.find(x => x.id === 'bubble')
   if (/selection.?sort|min_idx|minindex/.test(c)) return SORTS.find(x => x.id === 'selection')
   if (/insertion.?sort|key\s*=/.test(c) && /while\s*\(/.test(c)) return SORTS.find(x => x.id === 'insertion')
   if (/\bqsort\s*\(/.test(c)) return { ...SORTS.find(x => x.id === 'quick'), name: 'C standard-library qsort (algorithm implementation is library-defined)' }
@@ -45,7 +51,11 @@ function variableReport(code) {
 }
 function inferQuestion(question) {
   const q = question.toLowerCase()
-  if (/sort|ascending|descending|arrange|order/.test(q)) return { category: 'Sorting', task: 'Sort the supplied values', candidates: ['Bubble Sort', 'Selection Sort', 'Insertion Sort', 'Merge Sort', 'Quick Sort', 'Heap Sort'], inputSize: (q.match(/\b(\d[\d,]*)\s*(numbers|elements|items)\b/) || [])[1]?.replaceAll(',', '') || null }
+  // v10 fix: "sorted"/"unsorted" describe the data of a search task; only the verbs sort/arrange/order ask for sorting
+  const asksSort = /\bsort(s|ing)?\b|\bin (ascending|descending) order\b|\barrange\b|\bre-?order\b|\border (the|them|these|by)\b/.test(q)
+  const asksSearch = /search|find|locate|look ?up/.test(q)
+  if (asksSearch && !asksSort) return { category: 'Searching', task: 'Find a target in a collection', candidates: ['Linear Search', 'Binary Search'], inputSize: null }
+  if (asksSort || /ascending|descending/.test(q)) return { category: 'Sorting', task: 'Sort the supplied values', candidates: ['Bubble Sort', 'Selection Sort', 'Insertion Sort', 'Merge Sort', 'Quick Sort', 'Heap Sort'], inputSize: (q.match(/\b(\d[\d,]*)\s*(numbers|elements|items)\b/) || [])[1]?.replaceAll(',', '') || null }
   if (/search|find|locate/.test(q)) return { category: 'Searching', task: 'Find a target in a collection', candidates: ['Linear Search', 'Binary Search'], inputSize: null }
   if (/shortest path|route/.test(q)) return { category: 'Graph', task: 'Find a shortest path', candidates: ['BFS', 'Dijkstra', 'Bellman-Ford'], inputSize: null }
   return { category: 'General programming', task: 'Infer from the problem statement', candidates: [], inputSize: null }
@@ -53,7 +63,7 @@ function inferQuestion(question) {
 function recommend(question, current, category) {
   const q = question.toLowerCase()
   if (category === 'Searching') {
-    const sorted = /sorted|ascending|descending/.test(q)
+    const sorted = /(?<!un)sorted|ascending|descending/.test(q)
     return { id: sorted ? 'binary-search' : 'linear-search', name: sorted ? 'Binary Search' : 'Linear Search', best: sorted ? 'O(1)' : 'O(n)', avg: sorted ? 'O(log n)' : 'O(n)', worst: sorted ? 'O(log n)' : 'O(n)', space: 'O(1) iterative', stable: false, inPlace: true, note: sorted ? 'The prompt states the data is sorted, so Binary Search is suitable.' : 'The prompt does not guarantee sorted data, so Linear Search is the safe choice.' }
   }
   if (category !== 'Sorting') return current || { id: 'not-determined', name: 'No confident recommendation yet', best: '—', avg: '—', worst: '—', space: '—', stable: false, inPlace: false, note: 'The current prototype focuses on sorting recommendations. Other problem families need dedicated constraint rules.' }
@@ -142,3 +152,6 @@ export function analyzeCSubmission({ question, code }) {
   }
 }
 function metric(name, value, method, confidence) { return { name, value, method, confidence } }
+
+// v10: the stages above, exported so the Code Review agent can call them as tools.
+export { SORTS, detectAlgorithm, complexity as inferComplexity, variableReport, inferQuestion, recommend as recommendForQuestion }
