@@ -73,7 +73,7 @@ function parseArgs(raw) {
 }
 
 // ---------------- OpenAI-compatible (OpenAI, Gemini, Groq, OpenRouter, Ollama) ----------------
-export function createOpenAICompatible({ baseURL, apiKey, model, label, fetchImpl, retries = 2, timeoutMs = 60000 }) {
+export function createOpenAICompatible({ baseURL, apiKey, model, label, fetchImpl, retries = 2, timeoutMs: baseTimeoutMs = 60000 }) {
   const toWire = (system, messages) => [
     { role: 'system', content: system },
     ...messages.map((m) => {
@@ -95,7 +95,8 @@ export function createOpenAICompatible({ baseURL, apiKey, model, label, fetchImp
   return {
     label,
     model,
-    async chat({ system, messages, tools = [], toolChoice = 'auto', temperature = 0.2, maxTokens = 2000 }) {
+    async chat({ system, messages, tools = [], toolChoice = 'auto', temperature = 0.2, maxTokens = 2000, timeoutMs: callTimeoutMs }) {
+      const timeoutMs = callTimeoutMs ?? baseTimeoutMs
       const body = { model, messages: toWire(system, messages), temperature, max_tokens: maxTokens }
       if (tools.length) {
         body.tools = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }))
@@ -120,7 +121,7 @@ export function createOpenAICompatible({ baseURL, apiKey, model, label, fetchImp
 }
 
 // ---------------- Anthropic Messages API ----------------
-export function createAnthropic({ baseURL, apiKey, model, label, fetchImpl, retries = 2, timeoutMs = 60000 }) {
+export function createAnthropic({ baseURL, apiKey, model, label, fetchImpl, retries = 2, timeoutMs: baseTimeoutMs = 60000 }) {
   const toWire = (messages) => {
     const out = []
     const push = (role, blocks) => {
@@ -142,7 +143,8 @@ export function createAnthropic({ baseURL, apiKey, model, label, fetchImpl, retr
   return {
     label,
     model,
-    async chat({ system, messages, tools = [], toolChoice = 'auto', temperature = 0.2, maxTokens = 2000 }) {
+    async chat({ system, messages, tools = [], toolChoice = 'auto', temperature = 0.2, maxTokens = 2000, timeoutMs: callTimeoutMs }) {
+      const timeoutMs = callTimeoutMs ?? baseTimeoutMs
       const body = { model, system, messages: toWire(messages), max_tokens: maxTokens, temperature }
       if (tools.length) {
         body.tools = tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }))

@@ -19,6 +19,7 @@ import { createMock } from './mock.js'
 
 const SEC = 1000
 const MIN = 60 * SEC
+export const MIN_CALL_MS = 250 // never start a provider call with this little time left
 
 export function classifyError(e) {
   const status = e?.status ?? 0
@@ -50,7 +51,7 @@ export function createRouter(entries, { timeoutMs = 30000, maxWaitMs = 8000, off
     lastUsed: 0,
     lastError: '',
   }))
-  const stats = { requests: 0, served: 0, offlineAnswers: 0, failovers: 0, lastProvider: null, lastOfflineAt: 0 }
+  const stats = { requests: 0, served: 0, offlineAnswers: 0, failovers: 0, deadlineFallbacks: 0, lastProvider: null, lastOfflineAt: 0 }
 
   const prune = (s, t) => {
     while (s.recent.length && t - s.recent[0] > MIN) s.recent.shift()
@@ -83,10 +84,10 @@ export function createRouter(entries, { timeoutMs = 30000, maxWaitMs = 8000, off
     return c
   }
 
-  async function attempt(s, args) {
+  async function attempt(s, args, callTimeoutMs) {
     s.recent.push(now())
     s.lastUsed = now()
-    const res = await s.client.chat(args)
+    const res = await s.client.chat({ ...args, timeoutMs: callTimeoutMs })
     s.ok++
     s.strikes = 0
     s.reason = ''
@@ -94,20 +95,30 @@ export function createRouter(entries, { timeoutMs = 30000, maxWaitMs = 8000, off
     return { ...res, provider: s.cfg.name, label: s.cfg.label, model: s.cfg.model, isMock: false }
   }
 
-  async function chat(args) {
+  // `args.deadline` (epoch ms, optional) is the whole agent request's deadline (AGENT_DEADLINE_MS):
+  // provider calls are shortened to the time left, no call starts with MIN_CALL_MS or less left,
+  // and when time is up the router degrades to the offline rules.
+  async function chat({ deadline: requestDeadline, ...args } = {}) {
     stats.requests++
     const tried = new Map() // entry → attempts in this call (max 2, the 2nd only after a short wait)
     const canTry = (s) => (tried.get(s) || 0) < 2
-    const deadline = now() + Math.max(maxWaitMs, 0)
+    const hasDeadline = Number.isFinite(requestDeadline)
+    const left = () => (hasDeadline ? requestDeadline - now() : Infinity)
+    const deadline = Math.min(now() + Math.max(maxWaitMs, 0), hasDeadline ? requestDeadline - MIN_CALL_MS : Infinity)
     let firstChoice = true
+    let deadlineHit = false
     for (;;) {
+      if (left() <= MIN_CALL_MS) {
+        if (slots.length) deadlineHit = true
+        break
+      }
       const t = now()
       const candidates = slots.filter((s) => canTry(s) && readyIn(s, t) === 0)
       if (candidates.length) {
         const s = candidates[0]
         tried.set(s, (tried.get(s) || 0) + 1)
         try {
-          const res = await attempt(s, args)
+          const res = await attempt(s, args, Math.max(1, Math.min(timeoutMs, left())))
           if (!firstChoice) stats.failovers++
           stats.served++
           stats.lastProvider = s.cfg.label
@@ -127,7 +138,8 @@ export function createRouter(entries, { timeoutMs = 30000, maxWaitMs = 8000, off
       }
       break
     }
-    if (!offlineFallback) throw new Error('All AI providers are unavailable right now (rate limits or errors). Try again in a minute.')
+    if (deadlineHit) stats.deadlineFallbacks++
+    if (!offlineFallback) throw new Error(deadlineHit ? 'The request ran out of time (AGENT_DEADLINE_MS) before an AI provider could answer.' : 'All AI providers are unavailable right now (rate limits or errors). Try again in a minute.')
     stats.offlineAnswers++
     stats.lastOfflineAt = now()
     const res = await mock.chat(args)
