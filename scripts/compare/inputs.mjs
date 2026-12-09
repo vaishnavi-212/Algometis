@@ -52,7 +52,9 @@ export function randomInput(algo, r) {
         out.push({ ...e, weight: negOk ? int(-5, -1) : int(1, 20) })
       }
       if (algo.rules?.directed === true && !algo.rules?.weighted) out.forEach((e) => delete e.weight)
-      return { nodes, edges: out.slice(0, 30), directed, source: nodes[0], target: nodes[n - 1] }
+      const g = { nodes, edges: out.slice(0, 30), directed, source: nodes[0], target: nodes[n - 1] }
+      if (algo.rules?.heuristic && r() < 0.85) g.heuristic = consistentHeuristic(g, r())
+      return g
     }
     case 'knapsack': {
       const n = int(1, 8)
@@ -78,6 +80,26 @@ export function randomInput(algo, r) {
     default:
       throw new Error(`no random input for ${algo.inputKind}`)
   }
+}
+
+/** A consistent A* estimate: floor(scale × true distance to the target); unreachable nodes get 999. */
+export function consistentHeuristic({ nodes, edges, directed, target }, scale = 1) {
+  const d = Object.fromEntries(nodes.map((n) => [n, Infinity]))
+  d[target] = 0
+  const done = new Set()
+  for (;;) {
+    let u = null
+    for (const n of nodes) if (!done.has(n) && d[n] < Infinity && (u == null || d[n] < d[u])) u = n
+    if (u == null) break
+    done.add(u)
+    // walk edges backwards: x -> u costs w, so d[x] <= w + d[u]
+    for (const e of edges) {
+      const w = e.weight ?? 1
+      if (e.to === u && w + d[u] < d[e.from]) d[e.from] = w + d[u]
+      if (!directed && e.from === u && w + d[u] < d[e.to]) d[e.to] = w + d[u]
+    }
+  }
+  return Object.fromEntries(nodes.map((n) => [n, d[n] === Infinity ? 999 : Math.floor(scale * d[n])]))
 }
 
 /** n valid random inputs for one algorithm (invalid draws are skipped). */

@@ -85,6 +85,15 @@ export const LEARNING = {
     realWorld: ['Google Maps routing', 'Network packet routing (OSPF)', 'Cheapest flight connections'],
     next: ['bellman_ford', 'prim', 'floyd_warshall'],
   },
+  astar: {
+    difficulty: 'Advanced',
+    complexity: { best: 'O(E)', average: 'O((V + E) log V)', worst: 'O((V + E) log V)', space: 'O(V)' },
+    growth: (n) => 2 * n * lg(n),
+    intuition: 'Dijkstra with a compass: order the queue by cost so far plus an estimate of the cost still to go, so the search heads towards the goal and stops when it gets there.',
+    keySteps: ['g[start] = 0, others ∞', 'Pop the smallest f = g + h', 'Stop if it is the goal', 'Relax its edges and push f = g + w + h(v)'],
+    realWorld: ['Game characters finding paths on a map', 'Robot and drone navigation', 'Route planners with map coordinates'],
+    next: ['dijkstra', 'bellman_ford'],
+  },
   bellman_ford: {
     difficulty: 'Advanced',
     complexity: { best: 'O(V·E)', average: 'O(V·E)', worst: 'O(V·E)', space: 'O(V)' },
@@ -174,6 +183,15 @@ export const LEARNING = {
     keySteps: ['First row and column are 0', 'Match → dp[i−1][j−1] + 1', 'No match → max(up, left)', 'Trace back diagonals to read the subsequence'],
     realWorld: ['diff / git merge', 'DNA sequence alignment', 'Plagiarism detection'],
     next: ['knapsack_01', 'coin_change'],
+  },
+  edit_distance: {
+    difficulty: 'Intermediate',
+    complexity: { best: 'O(m·n)', average: 'O(m·n)', worst: 'O(m·n)', space: 'O(m·n)' },
+    growth: (n) => n * n,
+    intuition: 'For every pair of prefixes, the fewest edits is free if the last letters match, otherwise 1 + the cheapest of replace, delete or insert.',
+    keySteps: ['First row and column count inserts / deletes', 'Match → copy the diagonal', 'Mismatch → 1 + min(diagonal, up, left)', 'Trace back to list the edits'],
+    realWorld: ['Spell checkers and autocorrect', 'Fuzzy search ("did you mean…?")', 'Comparing DNA reads'],
+    next: ['lcs', 'knapsack_01'],
   },
   coin_change: {
     difficulty: 'Intermediate',

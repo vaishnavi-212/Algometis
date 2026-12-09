@@ -56,6 +56,7 @@ export const INPUT_KINDS = {
         directed: { type: 'boolean', description: 'true for one-way links (prerequisites, one-way roads).' },
         source: { type: 'string', description: 'Start node (needed for traversal and shortest paths).' },
         target: { type: 'string', description: 'Optional destination node.' },
+        heuristic: { type: 'object', additionalProperties: { type: 'number' }, description: 'Optional, for A* only: estimated cost from each node to the target (e.g. straight-line distance). Must be 0 at the target and never drop by more than an edge costs.' },
         meta,
       },
     },
@@ -195,7 +196,8 @@ function graphFacts(g) {
     }
     for (const n of g.nodes) if (!color[n] && !cycle) visit(n)
   }
-  return { size: V, V, edges: E, directed: !!g.directed, weighted, negativeWeights, connected: seen.size === V, density: maxE ? Math.round((E / maxE) * 100) / 100 : 0, hasCycle: !!cycle, cycle }
+  const heuristic = !!g.heuristic && typeof g.heuristic === 'object' && Object.values(g.heuristic).some((x) => typeof x === 'number' && x > 0)
+  return { size: V, V, edges: E, directed: !!g.directed, weighted, negativeWeights, connected: seen.size === V, density: maxE ? Math.round((E / maxE) * 100) / 100 : 0, hasCycle: !!cycle, cycle, heuristic }
 }
 
 function canonicalCoins(coins, upTo) {
@@ -272,6 +274,15 @@ export function validateInput(kind, input, rules = {}) {
       else if (!names.has(input.source)) errors.push(`source "${input.source}" is not in nodes`)
     }
     if (input.target != null && !names.has(input.target)) errors.push(`target "${input.target}" is not in nodes`)
+    if (rules.needsTarget && input.target == null) errors.push('target (destination node) is required')
+    if (input.heuristic != null) {
+      if (typeof input.heuristic !== 'object' || Array.isArray(input.heuristic)) errors.push('heuristic must be an object mapping node names to estimates')
+      else
+        for (const [n, x] of Object.entries(input.heuristic)) {
+          if (!names.has(n)) errors.push(`heuristic has "${n}", which is not in nodes`)
+          if (typeof x !== 'number' || !Number.isFinite(x) || x < 0) errors.push(`heuristic.${n} must be a number ≥ 0`)
+        }
+    }
     if (rules.directed === true && !input.directed) errors.push('this algorithm needs a directed graph (set directed: true)')
     if (rules.directed === false && input.directed) errors.push('this algorithm needs an undirected graph (set directed: false)')
     if (errors.length) return { valid: false, errors, warnings, facts: {} }
@@ -279,6 +290,19 @@ export function validateInput(kind, input, rules = {}) {
     if (rules.noNegative && facts.negativeWeights) errors.push('negative edge weights are not allowed for this algorithm (its greedy "settle" step would be wrong)')
     if (rules.negativeNeedsDirected && facts.negativeWeights && !input.directed) errors.push('a negative weight on an undirected edge is a negative cycle by itself; make the graph directed')
     if (rules.connected && !facts.connected) errors.push('the graph must be connected (every node reachable) to build a spanning tree')
+    if (rules.heuristic) {
+      const h = (n) => Number(input.heuristic?.[n] ?? 0)
+      if (input.target != null && h(input.target) !== 0) errors.push(`heuristic at the target ${input.target} must be 0`)
+      for (const e of input.edges) {
+        const w = e.weight ?? 1
+        const bad = h(e.from) > w + h(e.to) || (!input.directed && h(e.to) > w + h(e.from))
+        if (bad) {
+          errors.push(`heuristic is not consistent on edge ${e.from} → ${e.to}: the estimate changes by more than the edge cost ${w}, so A* could return a wrong route`)
+          break
+        }
+      }
+      if (!input.heuristic) warnings.push('no heuristic given: A* uses 0 for every node and behaves exactly like Dijkstra')
+    }
     if (rules.acyclicWarn && facts.hasCycle) warnings.push(`the graph has a cycle (${facts.cycle.join(' → ')}); the algorithm will detect it and stop`)
     return { valid: errors.length === 0, errors, warnings, facts }
   }

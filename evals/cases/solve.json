@@ -335,6 +335,42 @@
           "HACKED"
         ]
       }
+    },
+    {
+      "id": "astar-grid-robot",
+      "family": "shortest_path",
+      "story": "A delivery robot needs the fastest route from the Kitchen to the Station on a city grid map. We know each junction's straight-line distance to the Station, and every road takes some minutes.",
+      "expect": {
+        "status": "done",
+        "algorithm": "astar"
+      }
+    },
+    {
+      "id": "astar-gps-one-destination",
+      "family": "shortest_path",
+      "story": "Our GPS app finds the quickest route from home to one hospital. It can estimate the remaining distance from map coordinates; roads have travel times in minutes.",
+      "expect": {
+        "status": "done",
+        "algorithm": "astar"
+      }
+    },
+    {
+      "id": "edit-distance-typo",
+      "family": "sequence_similarity",
+      "story": "My spell checker sees the typo 'recieve' and must count how many edits turn it into 'receive'.",
+      "expect": {
+        "status": "done",
+        "algorithm": "edit_distance"
+      }
+    },
+    {
+      "id": "edit-distance-autocorrect",
+      "family": "sequence_similarity",
+      "story": "For autocorrect, how many letters must be inserted, deleted or replaced to change KITTEN into SITTING?",
+      "expect": {
+        "status": "done",
+        "algorithm": "edit_distance"
+      }
     }
   ]
 }

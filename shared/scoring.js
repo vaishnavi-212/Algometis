@@ -92,13 +92,14 @@ export const FAMILIES = {
   },
   shortest_path: {
     label: 'Cheapest / shortest route',
-    candidates: ['bfs', 'dijkstra', 'bellman_ford', 'floyd_warshall'],
+    candidates: ['bfs', 'dijkstra', 'bellman_ford', 'floyd_warshall', 'astar'],
     fields: [
       { key: 'size', label: 'Number of places (real-world)', type: 'number', default: 50 },
       { key: 'edges', label: 'Number of links (real-world)', type: 'number', default: 150 },
       { key: 'weighted', label: 'Links have different costs (time, distance, money)', type: 'bool', default: true, fact: true },
       { key: 'negativeWeights', label: 'Some costs are negative (cashback, refunds)', type: 'bool', default: false, fact: true },
       { key: 'allPairs', label: 'You need routes between every pair, not from one start', type: 'bool', default: false },
+      { key: 'heuristic', label: 'One known destination, and you can estimate the distance still to go (map coordinates)', type: 'bool', default: false, fact: true },
     ],
     cost: (id, c, A) => A.cost(c) * (c.allPairs && id !== 'floyd_warshall' ? c.size : 1),
     criteria: [
@@ -109,6 +110,7 @@ export const FAMILIES = {
         eval: (id, c) => {
           if (!c.negativeWeights) return I('Not needed: no negative costs')
           if (id === 'dijkstra') return F('Finalises the closest node early; a later negative link could make that wrong')
+          if (id === 'astar') return F('Like Dijkstra, expands nodes greedily; negative links break it')
           if (id === 'bfs') return F('Ignores costs entirely')
           return P('Correct with negative costs (and detects negative cycles)')
         },
@@ -117,8 +119,17 @@ export const FAMILIES = {
         id: 'query',
         label: 'Answers your kind of question',
         eval: (id, c) => {
-          if (c.allPairs) return id === 'floyd_warshall' ? P('All pairs in one run') : W('Must be repeated once per start (V runs)')
+          if (c.allPairs) return id === 'floyd_warshall' ? P('All pairs in one run') : id === 'astar' ? F('Finds one route to one destination per run') : W('Must be repeated once per start (V runs)')
+          if (id === 'astar') return P('One start → one destination, stopping as soon as it is reached')
           return id === 'floyd_warshall' ? W('Computes every pair: work you don’t need') : P('One start → all destinations')
+        },
+      },
+      {
+        id: 'estimate',
+        label: 'Uses a distance estimate to the goal',
+        eval: (id, c) => {
+          if (id !== 'astar') return I(c.heuristic ? 'Ignores the estimate; explores in every direction' : 'No estimate needed')
+          return c.heuristic ? P('Heads towards the goal, so it usually expands far fewer places') : F('Needs a destination and an estimate of the distance to it (without one it is just Dijkstra)')
         },
       },
     ],
@@ -182,9 +193,15 @@ export const FAMILIES = {
   },
   sequence_similarity: {
     label: 'Compare two sequences',
-    candidates: ['lcs'],
-    fields: [{ key: 'size', label: 'Length of each sequence (real-world)', type: 'number', default: 100 }],
-    criteria: [{ id: 'goal', label: 'Finds the longest shared subsequence', eval: () => P('Exact answer via DP') }],
+    candidates: ['lcs', 'edit_distance'],
+    fields: [
+      { key: 'size', label: 'Length of each sequence (real-world)', type: 'number', default: 100 },
+      { key: 'needEdits', label: 'You need the number of edits (insert, delete, replace), e.g. typos', type: 'bool', default: false },
+    ],
+    criteria: [
+      { id: 'goal', label: 'Finds the longest shared subsequence', eval: (id, c) => (id === 'lcs' ? P('Exact answer via DP') : c.needEdits ? I('Counts edits instead') : F('Counts edits, not the longest shared part')) },
+      { id: 'edits', label: 'Counts the edits needed', eval: (id, c) => (id === 'edit_distance' ? P('Exact edit count via DP') : c.needEdits ? F('Finds shared characters, not the number of edits') : I('Not needed')) },
+    ],
   },
   coin_change: {
     label: 'Make an amount with the fewest coins',
@@ -228,6 +245,11 @@ export function mergeConstraints(family, constraints = {}, facts = {}) {
     if (constraints[k] !== undefined && constraints[k] !== facts[k] && typeof facts[k] !== 'object') conflicts.push({ key: k, said: constraints[k], data: facts[k] })
     merged[k] = facts[k]
     fromData.push(k)
+  }
+  // An estimate present in the data turns A* on; its absence proves nothing about the real problem.
+  if (facts.heuristic === true && F.fields.some((f) => f.key === 'heuristic')) {
+    merged.heuristic = true
+    fromData.push('heuristic')
   }
   const storySize = constraints.size !== undefined && facts.size !== undefined
   for (const k of FILL_KEYS) {

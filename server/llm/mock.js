@@ -13,7 +13,7 @@ const FAMILY_PATTERNS = [
   ['traversal', /reachable|can .* reach|spread|explore|maze|connected to|friends of friends|degrees of separation|visit every|crawl/],
   ['knapsack', /knapsack|bag|backpack|capacity|budget|truck|carry|pack .* (value|worth)|maximi[sz]e (value|profit)/],
   ['scheduling', /schedul|meeting|events?|seminar|hall|booking|non-?overlapping|time ?slots?|activities/],
-  ['sequence_similarity', /similar|common (part|subsequence)|plagiari|dna|\bdiff\b|diff tool|compare (two )?(strings|texts|sequences)|matching characters/],
+  ['sequence_similarity', /similar|common (part|subsequence)|plagiari|dna|\bdiff\b|diff tool|compare (two )?(strings|texts|sequences)|matching characters|typo|misspel|spell ?check|autocorrect|edit distance|levenshtein|keystrokes|how many (edits|changes|letters)/],
   ['coin_change', /coins?|tokens?|denomination|change (for|of)|currency notes|make (an )?amount/],
   ['sort', /\bsort|rank|leaderboard|arrange|order (them|by|students|items)|ascending|descending/],
   ['search', /search|find|look ?up|locate|check if .* (exists|present)|is .* in the list/],
@@ -54,7 +54,9 @@ function analyze(conversationText, pending = []) {
     else missing.push({ field: 'weighted', question: 'Do the links have different costs (like travel time or distance), or does every hop count the same?' })
     if (/negative|cashback|refund|discount|earn/.test(t)) constraints.negativeWeights = true
     if (/every pair|all pairs|between (all|every|any two)|distance table/.test(t)) constraints.allPairs = true
+    if (/straight[- ]line|as the crow flies|coordinates|estimat\w* (the )?(distance|cost|time) (left|remaining|to go|to the)|heuristic|\ba\*|a-star|a star search|gps|grid map/.test(t)) constraints.heuristic = true
   }
+  if (family === 'sequence_similarity' && /typo|misspel|spell|autocorrect|edit distance|levenshtein|keystrokes|insert|delet|replac|how many (edits|changes|letters)/.test(t)) constraints.needEdits = true
   if (family === 'traversal') constraints.needShortestHops = /fewest|minimum (number of )?(steps|hops)|shortest|degrees/.test(t)
   if (family === 'knapsack') {
     if (pending.includes('itemsDivisible')) constraints.itemsDivisible = yesNo(lastAnswer) ?? false
