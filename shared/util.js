@@ -25,9 +25,25 @@ export function sources(js, py) {
 
 export const clone = (v) => (v === undefined ? undefined : structuredClone(v))
 
+// Counting mode (v9): callers that only need step COUNTS, results and stats (evidence, compare, the
+// agent's run tools) run generators inside counting(); the recorder then keeps just { line } per step
+// instead of deep-copying every frame. Generators are synchronous, so a depth counter is safe.
+let countingDepth = 0
+export function counting(fn) {
+  countingDepth++
+  try {
+    return fn()
+  } finally {
+    countingDepth--
+  }
+}
+export const isCounting = () => countingDepth > 0
+
 /** Records animation steps. Each step = one moment in the algorithm. */
 export function recorder() {
   const steps = []
+  // { line } is still recorded: some stats filter steps by line (e.g. greedy coin change).
+  if (countingDepth > 0) return { steps, counting: true, add: (line) => void steps.push({ line }) }
   return {
     steps,
     add(line, message, why, vars = {}, view = {}) {
