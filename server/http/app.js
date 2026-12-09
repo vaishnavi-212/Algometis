@@ -4,7 +4,9 @@
 import http from 'node:http'
 import crypto from 'node:crypto'
 import { HttpError, toErrorResponse } from './errors.js'
-import { readJsonBody } from './body.js'
+import { readJsonBody, RawJson } from './body.js'
+
+export { RawJson }
 import { hostAllowed, BASE_HEADERS } from './security.js'
 import { createRateLimiter, routeClass, clientKey } from './rateLimit.js'
 import { createMetrics } from './metrics.js'
@@ -15,8 +17,8 @@ import { buildRoutes, compileRoutes } from './routes.js'
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", ...BASE_HEADERS }
 
 export function sendJson(res, status, body, extra = {}) {
-  if (res.headersSent) return res.end()
-  const data = JSON.stringify(body)
+  if (res.headersSent) return res.destroy() // a partial response cannot be completed: never leave the client waiting
+  const data = body instanceof RawJson ? body.text : JSON.stringify(body)
   res.writeHead(status, { ...JSON_HEADERS, 'content-length': Buffer.byteLength(data), ...extra })
   res.end(data)
 }
