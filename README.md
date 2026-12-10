@@ -18,7 +18,7 @@ Transform real-world problems into algorithmic solutions through AI reasoning, e
 
 <br/>
 
-[Overview](#overview) · [Features](#features) · [Architecture](#architecture) · [Tech Stack](#tech-stack) · [Setup](#getting-started)
+[Overview](#overview) · [Features](#features) · [Agents](#agentic-ai-in-algometis) · [Setup](#getting-started) · [Deploy](#deployment-vercel--render--supabase)
 
 <br/>
 
@@ -48,11 +48,11 @@ Instead of manually searching for solutions, students can describe problems in n
 | 💻 | **C Code Review** | Analyses C programs using static analysis and complexity heuristics. |
 | 🎮 | **Practice Arena** | Interactive challenges to strengthen algorithmic thinking. |
 | 🧠 | **Student Memory** | Maintains learning context for personalized interactions. |
-| 🧭 | **Coach agent** (v10, v11) | Plans your next topics with spaced reviews around your exams and study days, and answers your questions about your schedule. |
-| 📅 | **Study calendar** (v11) | Month view of your important dates, study sessions and reviews; mark them done; export to Google/Apple Calendar (.ics). |
-| 👤 | **Personal profile** (v11) | Your goal, level, focus areas, study days and hours, with progress by category and a study streak. |
-| 📝 | **Quiz agent** (v10) | Quizzes built from real algorithm runs; every answer key is verified before you see it. |
-| ☁️ | **Free hosted database** (v11) | Optional Supabase (Postgres) storage, shared by every server instance. |
+| 🧭 | **Coach agent** | Plans your next topics with spaced reviews around your exams and study days, and answers your questions about your schedule. |
+| 📅 | **Study calendar** | Month view of your important dates, study sessions and reviews; mark them done; export to Google/Apple Calendar (.ics). |
+| 👤 | **Personal profile** | Your goal, level, focus areas, study days and hours, with progress by category and a study streak. |
+| 📝 | **Quiz agent** | Quizzes built from real algorithm runs; every answer key is verified before you see it. |
+| ☁️ | **Free hosted database** | Supabase (Postgres) storage, used when the app is deployed. |
 
 ## Preview
 
@@ -152,9 +152,9 @@ flowchart TD
 |---|---|
 | Searching | Linear Search, Binary Search |
 | Sorting | Bubble, Insertion, Merge, Quick |
-| Graphs | BFS, DFS, Dijkstra, A\* (v10), Bellman-Ford, Floyd-Warshall, Prim's, Kruskal's, Topological Sort |
+| Graphs | BFS, DFS, Dijkstra, A\*, Bellman-Ford, Floyd-Warshall, Prim's, Kruskal's, Topological Sort |
 | Greedy | Fractional Knapsack, Activity Selection, Greedy Coin Change |
-| Dynamic Programming | 0/1 Knapsack, LCS, Edit Distance (v10), Coin Change |
+| Dynamic Programming | 0/1 Knapsack, LCS, Edit Distance, Coin Change |
 
 ## AI Infrastructure
 
@@ -181,159 +181,43 @@ Provider routing supports configurable selection, failover and offline rule-base
 | Layer | Technologies |
 |---|---|
 | Frontend | React, CSS, JavaScript |
-| Backend | Node.js, HTTP APIs |
-| AI | Gemini, Groq, OpenRouter, Ollama |
-| Agent Framework | Custom tool-calling architecture |
+| Backend | Node.js (`node:http`, no runtime dependencies) |
+| AI | Gemini, Groq, OpenRouter, Cerebras, Mistral, Ollama |
+| Agent Framework | Custom LangGraph-style graph engine (checkpoints, `interrupt()`) and a ReAct tool-calling loop |
 | Algorithm Engine | JavaScript |
 | Data Exchange | JSON |
-| Persistence | `node:sqlite` with a JSON-file fallback (v10), LocalStorage |
+| Persistence | Supabase (Postgres) when deployed; `node:sqlite` or JSON files locally; LocalStorage |
 | Build | esbuild |
-| Testing | Node.js Test Runner |
+| Testing | Node.js Test Runner, offline agent evals, GitHub Actions CI |
+| Hosting | Vercel (frontend), Render (API), Supabase (database), all on free plans |
 
 </div>
 
-## Project Structure
+## Agentic AI in AlgoMetis
 
-```text
-algometis/
-├── server/
-│   ├── agent/          # Agent orchestration and tools
-│   ├── agents/         # v10 agents: registry, Supervisor, Code Review, Faithfulness, Coach (v11: calendar, ask mode), Quiz, safety, budgets
-│   ├── http/           # HTTP layer: routing, validation, security, rate limits, static files (v9)
-│   ├── llm/            # Provider adapters and routing
-│   ├── memory/         # Student memory
-│   ├── security/       # Signed student ids and the admin token (v10)
-│   ├── storage/        # node:sqlite, JSON or Supabase (v11): profiles, checkpoints, run traces
-│   └── index.js        # Backend server
-│
-├── shared/
-│   ├── algorithms/     # Algorithm implementations
-│   ├── registry.js     # Algorithm registry
-│   ├── schemas.js      # Input validation
-│   ├── scoring.js      # Recommendation scoring
-│   ├── evidence.js     # Execution evidence
-│   └── calendar.js     # v11: dates, preferences, study schedule, month view, .ics export
-│
-├── src/
-│   ├── components/     # Reusable UI components
-│   ├── pages/          # Application pages
-│   ├── visualizer/     # Visualization engine
-│   ├── practice/       # Learning games
-│   ├── coach/          # v11: calendar, important-date form, profile card, Ask your Coach
-│   └── App.jsx
-│
-├── tests/              # Automated test suites
-├── evals/              # Agent evaluation: cases, runner, committed results (v10)
-├── .github/workflows/  # CI: Node 20 + 22 on Ubuntu, Node 22 on Windows (v10)
-├── scripts/            # Build and development scripts
-│   ├── bench/          # Load + micro benchmarks (v9)
-│   ├── compare/        # Generator comparison against a baseline checkout (v9)
-│   ├── e2e/            # Browser walkthrough and screenshot comparison (v9, Playwright as a tool)
-│   ├── db/             # v11: copy local profiles into Supabase (npm run db:migrate)
-│   └── check-inventory.mjs  # "Improve, never remove" check (v9)
-├── docs/               # Screenshots and documentation
-├── .env.example
-└── package.json
-```
+AlgoMetis is built as a team of seven cooperating agents. Each agent chooses its own tool calls in a loop,
+keeps memory, checks its output with a verifier written in code, records a visible trace and runs within a
+budget. Every agent also has an offline path, so the app keeps working when no AI provider is reachable.
 
-## Getting Started
+### 1. Automation opportunities
 
-### Prerequisites
-
-- Node.js 20+
-- npm
-- LLM API key (optional)
-
-### Installation
-
-```bash
-# Clone repository
-git clone https://github.com/YOUR_USERNAME/algometis.git
-
-# Navigate into project
-cd algometis
-
-# Install dependencies (exact versions from package-lock.json)
-npm ci
-
-# Configure environment
-cp .env.example .env
-
-# Build application
-npm run build
-
-# Start server
-npm start
-```
-
-Open the local URL displayed in the terminal (default: `http://localhost:8787`).
-
-The server listens on `127.0.0.1` by default. To open it to other devices on your network, start it with
-`HOST=0.0.0.0 npm start` (and optionally `ALLOWED_HOSTS=your-machine.local`).
-
-### Development
-
-```bash
-npm run dev
-```
-
-### Run Tests
-
-```bash
-npm test
-```
-
-### LLM Configuration
-
-Add the API keys for your preferred providers to `.env`.
-
-```env
-GEMINI_API_KEY=your_key
-GROQ_API_KEY=your_key
-OPENROUTER_API_KEY=your_key
-```
-
-Refer to `.env.example` for additional configuration.
-
-Never commit API keys or your `.env` file.
-
-## Engineering Principles
-
-- **Explainability:** Recommendations are supported by deterministic scoring and execution evidence.
-- **Reliability:** Core algorithm execution does not depend on external AI services.
-- **Modularity:** Independent algorithm, agent, visualization and provider layers.
-- **Reproducibility:** Algorithm execution produces structured, deterministic states.
-- **Resilience:** Multiple AI providers with configurable fallback.
-
-## Version 9: Engineering hardening
-
-Version 9 keeps every v8 page, route, endpoint and test and hardens what is underneath them.
-Details: [`ENGINEERING_REPORT.md`](ENGINEERING_REPORT.md), [`TEST_REPORT.md`](TEST_REPORT.md),
-[`docs/v9-audit.md`](docs/v9-audit.md), [`CHANGELOG.md`](CHANGELOG.md).
-
-| Area | What changed |
+| Manual task for a student | Automated by |
 |---|---|
-| Security | Safe URL decoding, prototype-pollution-proof store, JSON-only POSTs (CSRF), Host allowlist (DNS rebinding), `127.0.0.1` by default, security headers and a hash-based CSP, request validation, token-bucket rate limits |
-| Reliability | Atomic async saves with max wait and retry, corrupt-file quarantine, request deadline for agents, per-conversation locks, graceful shutdown, readiness and metrics endpoints, JSON logs with request ids |
-| Performance | Counting mode for evidence (2.5–6× faster), precompressed in-memory static files with ETag/304, pre-serialised catalog |
-| Algorithms | A real `MinHeap` and head-index queues in the code you read; steps identical to v8 across 4,420 compared runs |
-| Tooling | `npm run check:inventory`, `npm run bench`, `npm run compare:generators`, `npm run e2e:walkthrough`, `npm run e2e:screenshots` |
+| Turning a real-world problem into the right algorithm and a valid input | **Solve** agent |
+| Checking that the chosen input really matches the student's story | **Faithfulness critic** |
+| Explaining what happens at a given step of a visualization | **Tutor** agent |
+| Reviewing C code for complexity, bugs and style | **Code Review** agent |
+| Writing practice questions and their answer keys | **Quiz** agent |
+| Planning what to study next, spacing reviews, scheduling around exams | **Coach** agent |
+| Deciding which of these to use for a message | **Supervisor** agent |
 
-New settings are documented in `.env.example` (`HOST`, `ALLOWED_HOSTS`, `TRUST_PROXY`, `LOG_LEVEL`,
-`AGENT_DEADLINE_MS`, `PROFILE_LIMIT`, rate limits per route class).
+### 2. Agentic workflows
 
-```bash
-npm run check:inventory   # nothing from the v8 baseline may disappear
-curl -s localhost:8787/api/health/ready
-curl -s localhost:8787/api/metrics          # local clients only
-```
+The agents use a **custom tool-calling framework modelled on LangGraph** (no external agent library):
 
-## Version 10: Agentic expansion
-
-Version 10 turns AlgoMetis into a team of cooperating agents (seven since v11, which removed the Teacher agent). Each one chooses its own tool
-calls in a loop, uses memory, checks its output with a verifier, writes a visible trace and runs within
-budgets. Everything still works offline. The grading guide is [`docs/AGENTS.md`](docs/AGENTS.md); see
-also [`CHANGELOG.md`](CHANGELOG.md) and [`TEST_REPORT.md`](TEST_REPORT.md).
+- `server/agent/graphEngine.js`: a state graph with nodes, conditional edges, a checkpointer and `interrupt()`.
+- `server/agent/toolLoop.js`: a ReAct loop. The model picks a tool, the server runs it, the result goes back to the model, until it calls `finish`.
+- `server/agents/registry.js`: every agent with its tools, budget, memory, verifier and offline path (`GET /api/agents`).
 
 | Agent | What it does | Verifier |
 |---|---|---|
@@ -342,46 +226,173 @@ also [`CHANGELOG.md`](CHANGELOG.md) and [`TEST_REPORT.md`](TEST_REPORT.md).
 | **Tutor** | Answers questions inside the visualizer from real step data | facts only from tool results |
 | **Code Review** | 7 tools over your C code (never compiled or run) | explanation checked against the tool results |
 | **Faithfulness critic** | Checks that Solve's input matches your story | issues must quote the story |
-| **Coach** | Your learning plan with spaced reviews, revised as you go | plan checked: catalog ids, prerequisites |
+| **Coach** | Learning plan, calendar, spaced reviews, important dates; answers schedule questions | catalog ids, prerequisites, no invented dates or changes |
 | **Quiz** | Questions from real algorithm runs; adapts to you | every answer key recomputed |
 
-What you can try:
-- **AI Mentor** shows the agents working live.
-- **Code Review** has an *Agent steps* tab.
-- **Practice → Quiz** (`#/practice/quiz`) and **Coach** (`#/coach`) work together.
-- A short tour appears on your first visit.
-
-```bash
-npm run eval              # 80 agent cases since v11, deterministic offline (80/80)
-npm run eval -- --live    # the same cases on real providers (needs keys in .env)
-curl -N -X POST localhost:8787/api/agent/stream -H 'content-type: application/json' \
-  -d '{"message":"Cheapest way from A to C: A-B 2, B-C 3, A-C 9 minutes"}'   # live agent events (SSE)
-curl -s localhost:8787/api/agents   # the agent registry: tools, budgets, memory, verifier, offline path
+```mermaid
+flowchart TD
+    S["Student message"] --> SUP["Supervisor"]
+    SUP -->|handoff_to| SOLVE["Solve graph"]
+    SUP -->|handoff_to| TUT["Tutor"]
+    SUP -->|handoff_to| CR["Code Review"]
+    SUP -->|handoff_to| CO["Coach"]
+    SUP -->|ask_student| HITL["Pause: question to the student"]
+    SOLVE --> FC["Faithfulness critic"] --> CRIT["Deterministic critic"]
+    CRIT -->|rejected| SOLVE
+    CRIT -->|verified| OUT["Answer + trace"]
+    TUT --> OUT
+    CR --> OUT
+    CO --> OUT
 ```
 
-New settings are documented in `.env.example`:
-- `STORAGE` (`auto`, `sqlite` or `json`);
-- `ID_SECRET` (signed student ids);
-- `ADMIN_TOKEN` (metrics, run traces);
-- `FAITHFULNESS_CRITIC`;
-- per-run budgets and `LLM_PRICES`.
+### 3. Safety and guardrails
 
-## Version 11: A personal study space
-
-Version 11 makes AlgoMetis fully student-focused: the Teacher agent, its page and its API are removed, and
-the Coach page becomes the student's own study space. Nothing else was removed (`npm run check:inventory`),
-and every other page looks exactly as in v10 (66/66 screenshots identical below the navigation bar).
-Details: [`CHANGELOG.md`](CHANGELOG.md), [`TEST_REPORT.md`](TEST_REPORT.md), [`ENGINEERING_REPORT.md`](ENGINEERING_REPORT.md).
-
-| What | How it works |
+| Guardrail | Where |
 |---|---|
-| **Your profile** | Name, goal, level (beginner, intermediate, advanced), focus areas, study days, hours a week, session length and code language. Progress by category, quiz accuracy and a study streak. |
-| **Important dates** | Exams, assignment deadlines, interviews, contests. Give topics ("Graphs", "Dijkstra") and the Coach puts them first and schedules revision before the day. |
-| **Calendar** | A month view of important dates, dated study sessions (the plan spread over your study days) and spaced reviews. Tick sessions off, mark reviews done or move them to tomorrow, export everything as an `.ics` file. |
-| **Ask your Coach** | Ask anything: "what should I do today?", "which reviews are pending?", "add my OS exam on 22 Dec", "how am I doing?". Calendar questions go to the Coach, which uses calendar tools and a verifier (no invented dates, no claimed changes it did not make); algorithm questions go to the other agents. |
-| **Free hosted database** | `STORAGE=supabase` keeps everything in a free Supabase Postgres database, so several server instances share the same students. Setup: run `docs/supabase-schema.sql`, then set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (see `.env.example`). `npm run db:migrate` copies existing local profiles. |
+| **Human-in-the-loop checkpoints** | The Solve graph calls `interrupt()` when the story is ambiguous and waits for the student's answer; the Supervisor can `ask_student`. Paused conversations are checkpointed and resume on the next message, across restarts. |
+| **Validation** | Every agent output passes a verifier in code before it is shown: inputs are validated against schemas, recommendations are re-scored, quiz answer keys are recomputed, Coach plans are checked against the catalog and prerequisites. |
+| **Error handling** | Provider failover (Gemini → Groq → OpenRouter → Cerebras → Mistral), request deadlines, per-run token, call and time budgets, then a deterministic offline answer instead of a failure. |
+| **Tool allowlists** | Each agent may call only its own tools; unknown tools and bad arguments are rejected and reported back to the model. |
+| **Prompt-injection defence** | Student text is wrapped and treated as data; the agents' tools never execute student code. |
+| **Server security** | Host allowlist, JSON-only POSTs, CORS allowlist, hash-based CSP, rate limits, signed student ids, admin token for metrics and traces. |
 
-Your preferred code language also becomes the visualizer's default.
+### 4. Measured results
+
+`npm run eval` runs 80 agent cases offline and deterministically (also in CI). The same command with
+`--live` runs them on real providers.
+
+| Suite | Cases | Passed | Tool calls per case | p50 latency (offline) |
+|---|---|---|---|---|
+| Solve | 38 | 38 | 8.7 | 2.8 ms |
+| Code Review | 9 | 9 | 7 | 1.1 ms |
+| Supervisor | 16 | 16 | 7.7 | 1.5 ms |
+| Learning (Coach + Quiz) | 17 | 17 | 5.2 | 0.8 ms |
+
+The baseline committed at the start of the multi-agent work scored 29/34 on the Solve cases and 6/9 on the
+Code Review cases; this version scores 34/34 and 9/9 on the same cases. Latency with real providers depends on
+the provider and is shown for each run in the trace panel.
+
+## Project Structure
+
+```text
+algometis/
+├── server/
+│   ├── agent/          # Graph engine, ReAct tool loop, Solve graph, Tutor, tools, traces
+│   ├── agents/         # Supervisor, Code Review, Faithfulness, Coach, Quiz, registry, safety, budgets
+│   ├── http/           # Routing, validation, CORS, security headers, rate limits, static files
+│   ├── llm/            # Provider adapters, failover router, offline rules
+│   ├── memory/         # Student memory
+│   ├── security/       # Signed student ids and the admin token
+│   ├── storage/        # Supabase, node:sqlite or JSON: profiles, checkpoints, run traces
+│   └── index.js        # Backend server
+├── shared/             # Algorithms, registry, schemas, scoring, evidence, calendar (used by both sides)
+├── src/                # React app: pages, visualizer, practice games, coach
+├── public/             # index.html
+├── tests/              # Automated tests (node --test)
+├── evals/              # Agent evaluation: cases, runner, baseline
+├── supabase/           # Database schema
+├── scripts/            # Build, dev server, LLM key check, Supabase migration
+├── docs/screenshots/   # Images used in this README
+├── render.yaml         # Render blueprint (API)
+├── vercel.json         # Vercel settings (frontend)
+├── .env.example        # Every setting, documented
+└── package.json
+```
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js 20+ (22 recommended)
+- npm
+- LLM API keys (optional; without them the app runs in offline mode)
+
+### Run locally
+
+```bash
+git clone https://github.com/YOUR_USERNAME/algometis.git
+cd algometis
+npm ci
+cp .env.example .env
+npm run build
+npm start
+```
+
+Open `http://localhost:8787`. Add free keys to `.env` (Gemini, Groq, OpenRouter, Cerebras, Mistral) and check
+them with `npm run check-llm`. Never commit `.env`.
+
+```bash
+npm run dev      # rebuild and restart on changes
+npm test         # all tests
+npm run eval     # agent evaluation (offline)
+```
+
+## Deployment (Vercel + Render + Supabase)
+
+All three are free plans. The frontend is static files on Vercel; the API runs on Render; students' data
+lives in Supabase, because Render's free disk is wiped on every deploy.
+
+```mermaid
+flowchart LR
+    B["Browser"] -->|"page, JS, CSS"| V["Vercel (frontend)"]
+    B -->|"/api calls (CORS)"| R["Render (Node API)"]
+    R --> SB["Supabase (Postgres)"]
+    R --> L["Gemini / Groq / ... (LLMs)"]
+```
+
+### Step 1: Supabase (database)
+
+1. Create a free project at [supabase.com](https://supabase.com).
+2. **SQL Editor → New query**, paste `supabase/schema.sql`, **Run**.
+3. **Project Settings → API Keys**: copy the project URL and a **secret key** (`sb_secret_…`). Keep it secret: it goes only into Render, never into the frontend or git.
+
+### Step 2: Render (backend API)
+
+1. Push the repository to GitHub.
+2. On [render.com](https://render.com): **New → Blueprint**, pick the repository. Render reads `render.yaml` and creates the free web service `algometis-api` (build `npm ci && npm run build`, start `node server/index.js`, health check `/api/health`). `ID_SECRET` and `ADMIN_TOKEN` are generated for you.
+3. Fill in the secret values it asks for:
+   - `SUPABASE_URL`, `SUPABASE_SECRET_KEY` from step 1
+   - `GEMINI_API_KEY`, `GROQ_API_KEY`, … (any you have; empty ones are skipped)
+   - `ALLOWED_ORIGINS`: leave empty for now
+4. Deploy, then open `https://algometis-api.onrender.com/api/health` (your service URL). It should answer with JSON.
+
+On Render the server configures itself: it listens on `0.0.0.0`, trusts Render's proxy and accepts its
+`*.onrender.com` hostname. The free plan sleeps after about 15 minutes without traffic; the next request
+takes up to a minute while it starts, and the frontend shows a "Starting the server…" notice meanwhile.
+
+### Step 3: Vercel (frontend)
+
+1. On [vercel.com](https://vercel.com): **Add New → Project**, import the same repository. `vercel.json` sets the build (`npm run build`, output `dist`, no framework).
+2. **Environment Variables**: `API_URL` = your Render URL, e.g. `https://algometis-api.onrender.com`. The build bakes it into the app and into the page's Content Security Policy.
+3. Deploy. Note the URL, e.g. `https://algometis.vercel.app`.
+
+### Step 4: Connect them
+
+1. In Render → **Environment**, set `ALLOWED_ORIGINS` to the Vercel URL: `https://algometis.vercel.app`. To also allow preview deployments, add a pattern: `https://algometis.vercel.app,https://algometis-*-yourname.vercel.app`.
+2. Save (Render redeploys). Open the Vercel URL: pages, AI Mentor, Coach and calendar now use the Render API and Supabase.
+
+If you change the Render URL, update `API_URL` in Vercel and redeploy. Supabase pauses free projects after a
+week without activity; if the API stops saving, open the Supabase dashboard and restore the project.
+
+| Where | Variable | Value |
+|---|---|---|
+| Render | `STORAGE` | `supabase` (set by `render.yaml`) |
+| Render | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | from Supabase |
+| Render | `ALLOWED_ORIGINS` | your Vercel URL(s) |
+| Render | `ID_SECRET`, `ADMIN_TOKEN` | generated by `render.yaml`; keep `ID_SECRET` unchanged |
+| Render | `GEMINI_API_KEY`, `GROQ_API_KEY`, … | your free LLM keys |
+| Vercel | `API_URL` | your Render URL |
+
+The whole app also runs as a single Render service without Vercel: the API serves the built frontend
+itself, and `API_URL` / `ALLOWED_ORIGINS` are not needed.
+
+## Engineering Principles
+
+- **Explainability:** Recommendations are supported by deterministic scoring and execution evidence.
+- **Reliability:** Core algorithm execution does not depend on external AI services.
+- **Verification:** No agent output reaches the student without a check in code.
+- **Modularity:** Independent algorithm, agent, visualization and provider layers.
+- **Resilience:** Multiple AI providers with failover and an offline fallback.
 
 ## Roadmap
 
