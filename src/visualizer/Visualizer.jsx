@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { preferredCodeLang } from '../api.js'
 import { GENERATORS } from '../../shared/algorithms/index.js'
 import { ALGORITHMS } from '../../shared/registry.js'
 import { validateFor } from '../../shared/evidence.js'
@@ -57,7 +58,7 @@ export function SoloVisualizer({ algoId, input, jump, renderInput, renderTutor }
   const A = ALGORITHMS[algoId]
   const run = useMemo(() => runSteps(algoId, input), [algoId, input])
   const pb = useStepPlayback(run.steps)
-  const [lang, setLang] = useState('javascript')
+  const [lang, setLang] = useState(preferredCodeLang)
   const [mode, setMode] = useState('auto')
   const code = GENERATORS[algoId].code[lang]
 
@@ -156,7 +157,7 @@ export function SoloVisualizer({ algoId, input, jump, renderInput, renderTutor }
 /** Small visualizer driven from outside (compare mode, landing preview, games). */
 export function CompactVisualizer({ algoId, input, index, showCode = true, showMessage = true, title }) {
   const run = useMemo(() => runSteps(algoId, input), [algoId, input])
-  const [lang, setLang] = useState('javascript')
+  const [lang, setLang] = useState(preferredCodeLang)
   if (run.error) return <div className="card pad err">{run.error.join('; ')}</div>
   const i = Math.min(index, run.steps.length - 1)
   const step = run.steps[i]

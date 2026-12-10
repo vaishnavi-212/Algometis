@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import { preferredCodeLang } from '../api.js'
 import { GENERATORS } from '../../shared/algorithms/index.js'
 import { ALGORITHMS } from '../../shared/registry.js'
 import { runSteps, Stage } from '../visualizer/Visualizer.jsx'
@@ -46,7 +47,7 @@ export function PredictGame({ algoId, input }) {
   const [index, setIndex] = useState(0)
   const [picked, setPicked] = useState(null)
   const [score, setScore] = useState({ right: 0, total: 0, streak: 0, best: 0 })
-  const [lang, setLang] = useState('javascript')
+  const [lang, setLang] = useState(preferredCodeLang)
   const code = GENERATORS[algoId].code[lang]
   const jsCode = GENERATORS[algoId].code.javascript
   const q = useMemo(() => (run.steps.length ? makeQuestion(run.steps, index, jsCode) : null), [run, index, jsCode])
