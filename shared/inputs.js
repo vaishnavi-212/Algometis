@@ -1,5 +1,5 @@
-// Seeded random inputs for every input kind (used by tests and scripts/compare/generators.mjs).
-// `validateFor` is passed in so the same generator works against any checkout.
+// Seeded random inputs for every input kind (used by the Quiz agent and the tests).
+// `validateFor` is passed in by the caller.
 
 export function rng(seed) {
   let a = seed >>> 0

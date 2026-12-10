@@ -5,7 +5,7 @@
 // With a shared database, several server instances (or a restarted container on a free host) see the
 // same students, plans, calendars, paused conversations and quiz answer keys.
 //
-// Tables (create them once with docs/supabase-schema.sql):
+// Tables (create them once with supabase/schema.sql):
 //   profiles (id text primary key, data jsonb, updated_at timestamptz)   one row per student
 //   docs     (ns text, k text, saved_at bigint, data jsonb, primary key (ns, k))
 //            ns = 'checkpoints' (paused conversations, quiz keys) | 'runs' (agent run traces)

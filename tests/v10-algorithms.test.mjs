@@ -4,7 +4,7 @@ import { ALGORITHMS } from '../shared/registry.js'
 import { GENERATORS } from '../shared/algorithms/index.js'
 import { validateFor } from '../shared/evidence.js'
 import { scoreFamily } from '../shared/scoring.js'
-import { validInputs, consistentHeuristic, rng } from '../scripts/compare/inputs.mjs'
+import { validInputs, consistentHeuristic, rng } from '../shared/inputs.js'
 import { counting } from '../shared/util.js'
 
 const run = (id, input) => GENERATORS[id].run(structuredClone(input)).result

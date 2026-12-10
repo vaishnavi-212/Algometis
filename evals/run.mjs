@@ -3,8 +3,8 @@
 //
 //   npm run eval                      offline (mock) mode: deterministic, runs in CI, no keys needed
 //   npm run eval -- --live            live mode: real providers from .env (skipped when no keys are set)
-//   npm run eval -- --out evals/results/baseline.json   save the report
-//   npm run eval -- --baseline evals/results/baseline.json   compare (default) and fail if accuracy drops
+//   npm run eval -- --out evals/baseline.json   save the report
+//   npm run eval -- --baseline evals/baseline.json   compare (default) and fail if accuracy drops
 //   npm run eval -- --suite solve,code_review,supervisor,learning
 //
 // Reports per suite: accuracy, tool calls, critic rejections, fallback rates, latency.
@@ -28,7 +28,7 @@ const live = argv.includes('--live')
 const quiet = argv.includes('--quiet')
 const suites = String(arg('suite', 'solve,code_review,supervisor,learning')).split(',')
 const out = arg('out', null)
-const baselineFile = arg('baseline', path.join(ROOT, 'evals/results/baseline.json'))
+const baselineFile = arg('baseline', path.join(ROOT, 'evals/baseline.json'))
 const compare = !argv.includes('--no-compare') && !out?.endsWith('baseline.json')
 
 if (live && !config.llmChain.length) {

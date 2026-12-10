@@ -5,7 +5,7 @@ import { GENERATORS } from '../shared/algorithms/index.js'
 import { validateFor, runAlgorithm, buildEvidence } from '../shared/evidence.js'
 import { counting, deepEqual } from '../shared/util.js'
 import { scoreFamily, FAMILIES } from '../shared/scoring.js'
-import { validInputs } from '../scripts/compare/inputs.mjs'
+import { validInputs } from '../shared/inputs.js'
 
 const full = (id, input) => GENERATORS[id].run(structuredClone(input))
 const counted = (id, input) => counting(() => GENERATORS[id].run(structuredClone(input)))

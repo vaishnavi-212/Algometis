@@ -8,7 +8,7 @@ import { ALGORITHMS } from '../shared/registry.js'
 import { GENERATORS } from '../shared/algorithms/index.js'
 import { validateFor } from '../shared/evidence.js'
 import { MinHeap } from '../shared/algorithms/heap.js'
-import { validInputs, rng } from '../scripts/compare/inputs.mjs'
+import { validInputs, rng } from '../shared/inputs.js'
 
 // Write the JavaScript shown in the code panel to a module next to heap.js and import it.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shown-'))
