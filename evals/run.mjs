@@ -108,8 +108,8 @@ async function runSupervisorCase(c) {
   return { id: c.id, pass: !reasons.length, reasons, got: { status: r.status, handoffs, algorithm: algo }, ms, ...traceStats(r.trace), usage: ctx.usage }
 }
 
-// v10 branch 4: Quiz, Coach and Teacher agents. `setup` seeds one student's memory; `class` seeds
-// anonymous classmates (student i answers quiz questions with the given [correct, total] split).
+// v10 branch 4: Quiz and Coach agents (v11: the Teacher agent was removed). `setup` seeds one
+// student's memory.
 async function runLearningCase(c) {
   const ctx = newCtx()
   const store = ctx.store
@@ -118,20 +118,12 @@ async function runLearningCase(c) {
     store.update('eval', (p) => {
       if (c.setup.quiz) p.quiz = structuredClone(c.setup.quiz)
       if (c.setup.reviews) p.reviews = structuredClone(c.setup.reviews)
+      // v11: the student's own data
+      for (const k of ['prefs', 'events', 'plan', 'name']) if (c.setup[k] !== undefined) p[k] = structuredClone(c.setup[k])
     })
   }
-  const ids = []
-  if (c.class) {
-    for (let i = 0; i < c.class.students; i++) {
-      const id = `student-${i}-x`
-      ids.push(id)
-      store.update(id, (p) => {
-        p.quiz = Object.fromEntries(Object.entries(c.class.quiz).map(([k, [ok, n]]) => [k, { level: 1, correct: ok, total: n, streak: 0 }]))
-      })
-    }
-  }
   const t0 = performance.now()
-  const { result: r } = await runAgent(c.agent, c.task, { ...ctx, quizzes: ctx.checkpointer, teacherHistory: ctx.checkpointer })
+  const { result: r } = await runAgent(c.agent, c.task, { ...ctx, quizzes: ctx.checkpointer })
   const ms = performance.now() - t0
   const e = c.expect
   const reasons = []
@@ -142,6 +134,20 @@ async function runLearningCase(c) {
     if (r.verifiedCount !== r.questions.length) reasons.push('unverified question published')
     if (e.about && !r.questions.every((q) => q.algorithmId === e.about)) reasons.push(`not all about ${e.about}`)
     if (e.level && !r.questions.every((q) => q.level === e.level)) reasons.push(`level ≠ ${e.level}`)
+  } else if (c.agent === 'coach' && c.task.question) {
+    // v11: ask mode. The answer must pass the Coach's verifier (dates from tool results, no invented writes).
+    const p = store.getProfile('eval')
+    got = { intent: r.intent, wrote: r.wrote, source: r.source, answer: r.answer.slice(0, 160) }
+    if (e.intent && r.intent !== e.intent) reasons.push(`intent ${r.intent} ≠ ${e.intent}`)
+    if (e.wrote && JSON.stringify(r.wrote) !== JSON.stringify(e.wrote)) reasons.push(`wrote ${r.wrote.join(',') || 'nothing'} ≠ ${e.wrote.join(',') || 'nothing'}`)
+    for (const want of e.answerIncludes || []) if (!r.answer.includes(want)) reasons.push(`answer lacks "${want}"`)
+    for (const bad of e.answerExcludes || []) if (r.answer.includes(bad)) reasons.push(`answer contains "${bad}"`)
+    if (e.events !== undefined && (p.events || []).length !== e.events) reasons.push(`${(p.events || []).length} important dates ≠ ${e.events}`)
+    if (e.event) {
+      const ev = (p.events || []).at(-1)
+      for (const [k, v] of Object.entries(e.event)) if (JSON.stringify(ev?.[k]) !== JSON.stringify(v)) reasons.push(`event.${k} ${JSON.stringify(ev?.[k])} ≠ ${JSON.stringify(v)}`)
+    }
+    if (r.source === 'agent' && !r.trace.some((t) => t.kind === 'check' && t.ok)) reasons.push('answer not verified')
   } else if (c.agent === 'coach') {
     const items = r.plan.items
     got = { plan: items.map((i) => `${i.action}:${i.algorithmId}`), source: r.source }
@@ -151,12 +157,6 @@ async function runLearningCase(c) {
     if (e.firstAction && items[0]?.action !== e.firstAction) reasons.push(`first action ${items[0]?.action} ≠ ${e.firstAction}`)
     if (e.includes && !items.some((i) => i.algorithmId === e.includes)) reasons.push(`missing ${e.includes}`)
     if (e.notIncludes && items.some((i) => i.algorithmId === e.notIncludes)) reasons.push(`includes ${e.notIncludes}`)
-  } else if (c.agent === 'teacher') {
-    got = { answer: r.answer.slice(0, 160), source: r.source }
-    if (e.mentions && !r.answer.includes(e.mentions)) reasons.push(`answer lacks "${e.mentions}"`)
-    if (e.notMentions && r.answer.includes(e.notMentions)) reasons.push(`answer mentions "${e.notMentions}"`)
-    if (ids.some((id) => r.answer.includes(id))) reasons.push('answer leaks a student id')
-    if (!r.trace.some((t) => t.kind === 'check' && t.ok)) reasons.push('answer not verified')
   }
   return { id: c.id, pass: !reasons.length, reasons, got, ms, ...traceStats(r.trace), usage: ctx.usage }
 }

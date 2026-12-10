@@ -23,26 +23,31 @@ export function getStudentId() {
   }
   return id
 }
-let memId = null
-export const studentId = () => (memId ||= getStudentId())
+/** v11: the student's own calendar day (local time), sent with calendar requests. */
+export function localToday(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
-// v10: the teacher/admin token lives only in this tab's sessionStorage (never localStorage, never in the bundle)
-export function getAdminToken() {
+/** v11: the code language the student prefers (set from their Coach profile); the visualizer starts with it. */
+const LANG_KEY = 'algometis.codeLang'
+export function preferredCodeLang() {
   try {
-    return sessionStorage.getItem('algometis.adminToken') || ''
+    return localStorage.getItem(LANG_KEY) === 'python' ? 'python' : 'javascript'
   } catch {
-    return ''
+    return 'javascript'
   }
 }
-export function setAdminToken(token) {
+export function setPreferredCodeLang(language) {
   try {
-    if (token) sessionStorage.setItem('algometis.adminToken', token)
-    else sessionStorage.removeItem('algometis.adminToken')
+    if (language === 'python') localStorage.setItem(LANG_KEY, 'python')
+    else localStorage.removeItem(LANG_KEY)
   } catch {
     /* storage unavailable */
   }
-  window.dispatchEvent(new Event('algometis:admin'))
 }
+
+let memId = null
+export const studentId = () => (memId ||= getStudentId())
 
 function keepSignedId(res) {
   // v10: the server upgrades an unsigned student id to a signed one (X-Student-Id); keep it from now on
@@ -129,11 +134,6 @@ export async function streamAgent(body, onEvent, { signal } = {}) {
   return done
 }
 
-const admin = () => {
-  const t = getAdminToken()
-  return t ? { authorization: `Bearer ${t}` } : {}
-}
-
 export const api = {
   health: () => request('GET', '/api/health'),
   catalog: () => request('GET', '/api/catalog'),
@@ -141,17 +141,24 @@ export const api = {
   analyzeCode: (question, code) => request('POST', '/api/agent/analyze-code', { question, code, studentId: studentId() }),
   rescore: (body) => request('POST', '/api/rescore', body),
   tutor: (body) => request('POST', '/api/agent/tutor', { ...body, studentId: studentId() }),
-  profile: () => request('GET', `/api/profile/${studentId()}`),
+  profile: () => request('GET', `/api/profile/${studentId()}?today=${localToday()}`),
   studied: (algoId) => request('POST', `/api/profile/${studentId()}/studied`, { algoId }).catch(() => null),
   // v10 agents
   stream: (threadId, message, onEvent, opts) => streamAgent({ threadId: threadId || undefined, message, studentId: studentId() }, onEvent, opts),
   agents: () => request('GET', '/api/agents'),
-  coach: (goal) => request('POST', '/api/agent/coach', { goal: goal || undefined, studentId: studentId() }),
+  coach: (goal) => request('POST', '/api/agent/coach', { goal: goal || undefined, studentId: studentId(), today: localToday() }),
+  // v11: the student's own calendar, profile preferences and "Ask your Coach"
+  calendar: (month) => request('GET', `/api/coach/calendar/${studentId()}?today=${localToday()}${month ? `&month=${month}` : ''}`),
+  savePrefs: (prefs) => request('POST', `/api/profile/${studentId()}/prefs`, { ...prefs, today: localToday() }),
+  saveEvent: (event, eventId) => request('POST', `/api/coach/events/${studentId()}`, { action: eventId ? 'update' : 'add', event, eventId, today: localToday() }),
+  removeEvent: (eventId) => request('POST', `/api/coach/events/${studentId()}`, { action: 'remove', eventId, today: localToday() }),
+  reviewAction: (algorithmId, action) => request('POST', `/api/coach/reviews/${studentId()}`, { algorithmId, action, today: localToday() }),
+  sessionDone: (sessionId, done) => request('POST', `/api/coach/sessions/${studentId()}`, { sessionId, done, today: localToday() }),
+  icsUrl: () => `/api/coach/ics/${studentId()}?today=${localToday()}`,
+  askCoach: (message, threadId) => request('POST', '/api/agent/supervisor', { message, threadId: threadId || undefined, studentId: studentId(), today: localToday(), context: { page: 'coach' } }),
   coachPlan: () => request('GET', `/api/coach/plan/${studentId()}`),
   quiz: (algorithmId, count) => request('POST', '/api/agent/quiz', { algorithmId: algorithmId || undefined, count, studentId: studentId() }),
   quizAnswer: (quizId, questionId, choice) => request('POST', '/api/quiz/answer', { quizId, questionId, choice, studentId: studentId() }),
-  teacher: (question) => request('POST', '/api/agent/teacher', { question }, admin()),
-  teacherOverview: () => request('GET', '/api/teacher/overview', undefined, admin()),
 }
 
 // Hand-off between pages (e.g. Solve → Visualize with the student's data). In-memory only.

@@ -10,10 +10,10 @@ export const CODE_REVIEW_TOOLS = ['detect_algorithm', 'analyze_complexity', 'fin
 export const FAITHFULNESS_TOOLS = ['compare_with_story', 'submit_verdict']
 // Quiz: questions from real step data; the LLM only writes wording; a verifier recomputes every key.
 export const QUIZ_TOOLS = ['get_quiz_history', 'make_question', 'write_wording', 'verify_question', 'publish_quiz']
-// Coach (learning path with spaced repetition).
-export const COACH_TOOLS = ['get_profile', 'search_catalog', 'get_prerequisites', 'get_quiz_history', 'schedule_review', 'save_plan']
-// Teacher: aggregate, anonymous query tools only (no tool returns a student id).
-export const TEACHER_TOOLS = ['class_overview', 'topic_stats', 'weakest_topics', 'common_code_issues', 'answer_teacher']
+// Coach (learning path with spaced repetition). v11: plus the student's calendar, and a second mode
+// that answers the student's own questions (it can add/remove important dates and mark reviews done).
+export const COACH_TOOLS = ['get_profile', 'search_catalog', 'get_prerequisites', 'get_quiz_history', 'get_calendar', 'schedule_review', 'save_plan']
+export const COACH_ASK_TOOLS = ['get_profile', 'get_calendar', 'add_important_date', 'remove_important_date', 'mark_review_done', 'answer_student']
 
 /** Which specialists the Supervisor may hand off to. */
 export const SPECIALISTS = ['solve', 'tutor', 'code_review', 'coach', 'quiz']

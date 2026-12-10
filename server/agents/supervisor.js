@@ -19,6 +19,7 @@ import { SUPERVISOR_TOOLS, SPECIALISTS } from './allowlists.js'
 import { createCheckpointer, createMemoryCollection } from '../storage/collections.js'
 import { delimit, DATA_RULE } from './safety.js'
 import { ALGORITHMS } from '../../shared/registry.js'
+import { PLAN_REQUEST } from './coach.js'
 
 export const SUPERVISOR_SYSTEM = `You are the supervisor of AlgoMetis, an algorithms tutor for students. You do not solve problems yourself: you decide which specialist agent handles the student's message, using tools.
 
@@ -26,7 +27,7 @@ Specialists:
 - solve: the student describes a real-world task or problem (routes, ordering, packing, scheduling, sorting, searching, similarity, coins). It finds the best algorithm with evidence. It also answers short algorithm concept questions and politely refuses off-topic requests.
 - tutor: the student asks how an algorithm works on specific data (the visualizer context, or the algorithm Solve just recommended). It explains steps using real step data.
 - code_review: the student submitted C code (with the assignment question). It statically reviews the code. It never runs it.
-- coach: the student asks what to study next, for a study plan, or what to revise. It builds a learning plan with spaced reviews from their history.
+- coach: the student asks what to study next or for a study plan; or asks about their own calendar: what to do today or this week, pending reviews, their exams and deadlines, their progress; or asks to add or remove an important date (exam, assignment, interview) or to mark a review done. It plans with spaced reviews around their exams and answers from their calendar.
 - quiz: the student wants to be quizzed or tested ("quiz me on Dijkstra"). It builds a short verified quiz (the student answers it in the app).
 
 Rules:
@@ -78,7 +79,7 @@ function summarize(agent, r) {
   if (agent === 'solve') return jsonSafe({ status: r.status, algorithmId: r.recommendation?.algorithmId, name: r.recommendation?.name, complexity: r.recommendation?.complexity?.time, because: clip(r.recommendation?.because, 600), questions: r.questions, message: clip(r.message, 600) })
   if (agent === 'tutor') return { answer: clip(r.answer, 1200), actions: r.actions }
   if (agent === 'code_review') return { detected: r.detected?.name, recommendation: r.recommendation?.name, issues: r.issues, summary: clip(r.summary, 800), explanation: clip(r.agentReview?.explanation, 800) }
-  if (agent === 'coach') return { plan: (r.plan?.items || []).map((i) => ({ algorithmId: i.algorithmId, action: i.action, reason: clip(i.reason, 200) })), revision: r.plan?.revision }
+  if (agent === 'coach') return r.answer ? { answer: clip(r.answer, 1500), wrote: r.wrote } : { plan: (r.plan?.items || []).map((i) => ({ algorithmId: i.algorithmId, action: i.action, reason: clip(i.reason, 200) })), revision: r.plan?.revision }
   if (agent === 'quiz') return { quizId: r.quizId, questions: (r.questions || []).map((q) => ({ algorithm: q.algorithmName, text: clip(q.text, 300) })) }
   return {}
 }
@@ -92,6 +93,7 @@ export function composeAnswer(results, handoffs) {
     if (h.agent === 'solve' && r.message) parts.push(r.message)
     if (h.agent === 'tutor' && r.answer) parts.push(r.answer)
     if (h.agent === 'code_review' && (r.agentReview?.explanation || r.summary)) parts.push(r.agentReview?.explanation || r.summary)
+    if (h.agent === 'coach' && r.answer) parts.push(r.answer)
     if (h.agent === 'coach' && r.plan) parts.push(['Your plan:', ...r.plan.items.map((i, n) => `${n + 1}. ${i.action} ${ALGORITHMS[i.algorithmId]?.name || i.algorithmId}: ${i.reason}`)].join('\n'))
     if (h.agent === 'quiz' && r.questions) parts.push(`Here is a ${r.questions.length}-question quiz (answer it in the quiz panel):\n${r.questions.map((q, n) => `${n + 1}. ${q.text}`).join('\n')}`)
     if (r.error) parts.push(`(${h.agent}: ${r.error})`)
@@ -155,7 +157,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
       const input = state.attachments.algoId ? state.attachments.input : state.lastSolve?.input
       if (!algoId || !input) return { error: 'The tutor needs an algorithm and input: hand off to solve first, or open the visualizer.' }
       task = { algoId, input, stepIndex: state.attachments.algoId ? state.attachments.stepIndex || 0 : 0, question: String(taskText || studentText()).slice(0, 2000), history: [] }
-    } else if (agentId === 'coach') task = { goal: studentText().slice(0, 500) }
+    } else if (agentId === 'coach') task = PLAN_REQUEST.test(studentText()) ? { goal: studentText().slice(0, 500), today: ctx.today } : { question: studentText().slice(0, 2000), today: ctx.today }
     else if (agentId === 'quiz') task = { algorithmId: mentionedAlgorithm(`${taskText} ${studentText()}`) || state.lastSolve?.algorithmId || null, count: 3 }
     else {
       if (!state.attachments.code) return { error: 'No C code was attached. Ask the student to paste their C program.' }
@@ -225,7 +227,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
       tools: SUPERVISOR_TOOL_DEFS.filter((t) => SUPERVISOR_TOOLS.includes(t.name)),
       toolChoice: 'auto',
       purpose: 'supervisor',
-      hint: { message: studentText(), hasCode: !!state.attachments.code, algoId: state.attachments.algoId || null, asked: state.asked, handoffs: state.handoffs.map((h) => ({ agent: h.agent, status: h.status, algorithmId: h.algorithmId, name: h.name })), lastStatus: lastResult?.status, composed: composeAnswer(state.results, state.handoffs) },
+      hint: { message: studentText(), hasCode: !!state.attachments.code, algoId: state.attachments.algoId || null, page: state.attachments.page || null, asked: state.asked, handoffs: state.handoffs.map((h) => ({ agent: h.agent, status: h.status, algorithmId: h.algorithmId, name: h.name })), lastStatus: lastResult?.status, composed: composeAnswer(state.results, state.handoffs) },
     })
     state.messages.push({ role: 'assistant', content: res.text || '', toolCalls: res.toolCalls })
     if (res.text) trace.push(T.llm('supervisor', `Thinks (turn ${turn}${res.isMock ? ' · offline rules' : res.label ? ` · ${res.label}` : ''})`, res.text))

@@ -1,4 +1,4 @@
-// ADMIN_TOKEN (v10): protects metrics, run traces, provider-chain details and the teacher data API.
+// ADMIN_TOKEN (v10): protects metrics, run traces and provider-chain details.
 //
 //   ADMIN_TOKEN set   → the request must send `Authorization: Bearer <token>` (or `X-Admin-Token`)
 //   ADMIN_TOKEN unset → only local clients (v9 rule: loopback socket, no non-local forwarded address)

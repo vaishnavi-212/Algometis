@@ -9,7 +9,6 @@ import { VisualizePage } from './pages/VisualizePage.jsx'
 import { PracticePage } from './pages/PracticePage.jsx'
 import { ErrorBoundary } from './components/ErrorBoundary.jsx'
 import { CoachPage } from './pages/CoachPage.jsx'
-import { TeacherPage } from './pages/TeacherPage.jsx'
 import { FirstVisitTour } from './components/Tour.jsx'
 
 function useHashRoute() {
@@ -58,13 +57,10 @@ export function App() {
     nav = 'explore'
     content = <VisualizePage algoId={params[0]} mode={params[1] || 'solo'} withId={params[2]} />
   } else if (page === 'practice') content = <PracticePage game={params[0]} algoId={params[1]} />
-  // v10: the Coach agent and the Teacher agent (admin only; the server enforces ADMIN_TOKEN)
+  // v10: the Coach agent (v11: calendar, important dates, reviews, profile and Ask your Coach)
   else if (page === 'coach' || page === 'plan') {
     nav = 'coach'
     content = <CoachPage />
-  } else if (page === 'teacher') {
-    nav = 'teacher'
-    content = <TeacherPage />
   } else {
     nav = 'home'
     content = <HomePage />

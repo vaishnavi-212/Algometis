@@ -16,12 +16,11 @@ import { runCodeReviewAgent, CODE_REVIEW_SYSTEM } from './codeReviewAgent.js'
 import { EXECUTOR_SYSTEM, TUTOR_SYSTEM } from '../agent/prompts.js'
 import { config } from '../config.js'
 import { Budget, meteredLLM } from './budget.js'
-import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS, COACH_TOOLS, QUIZ_TOOLS, TEACHER_TOOLS } from './allowlists.js'
+import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS, COACH_TOOLS, COACH_ASK_TOOLS, QUIZ_TOOLS } from './allowlists.js'
 import { runSupervisor, SUPERVISOR_SYSTEM } from './supervisor.js'
 import { runFaithfulness, FAITHFULNESS_SYSTEM } from './faithfulness.js'
-import { runCoach, COACH_SYSTEM } from './coach.js'
+import { runCoach, runCoachAsk, COACH_SYSTEM } from './coach.js'
 import { runQuiz, QUIZ_SYSTEM } from './quiz.js'
-import { runTeacher, TEACHER_SYSTEM } from './teacher.js'
 
 let defaultSolveGraph = null
 
@@ -119,14 +118,14 @@ export const AGENTS = {
   coach: defineAgent({
     id: 'coach',
     name: 'Coach (learning path)',
-    role: 'Plans what one student should do next (review, practise, learn, quiz) with spaced repetition, and revises the plan as quiz results, studied topics and struggles change.',
+    role: 'Plans what one student should do next (review, practise, learn, quiz) with spaced repetition, spreads it over their study days around their exams and deadlines, and answers their own questions about their calendar, reviews and progress (v11).',
     systemPrompt: COACH_SYSTEM,
-    tools: COACH_TOOLS,
+    tools: [...new Set([...COACH_TOOLS, ...COACH_ASK_TOOLS])],
     budgets: { maxTurns: 12, maxCalls: 14, maxTokens: 40000, timeMs: 30000 },
-    memory: { shortTerm: 'Tool results of this planning run.', longTerm: 'profile.plan (with revision number), profile.reviews (spaced-repetition due dates), quiz history, studied topics, struggles, code-review mistakes.' },
-    verifier: 'save_plan is checked in code: catalog ids, no duplicates, 1-6 items, prerequisites before dependants, reviews only of topics already met; one more try, then the rule-based plan.',
-    offline: 'Deterministic plan: due reviews, weak quiz topics, tutor struggles, then the next topics whose prerequisites are met (server/agents/coach.js proposePlan).',
-    run: (task, ctx) => runCoach({ goal: task.goal }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId }),
+    memory: { shortTerm: 'Tool results of this run.', longTerm: 'profile.plan (with revision number), profile.reviews (spaced-repetition due dates), profile.prefs (goal, level, focus, study days and hours), profile.events (important dates), profile.done (sessions done), quiz history, studied topics, struggles, code-review mistakes.' },
+    verifier: 'Plan mode: save_plan is checked in code (catalog ids, no duplicates, 1-6 items, prerequisites before dependants, reviews only of topics already met); one more try, then the rule-based plan. Ask mode: answer_student is checked in code (every date must come from a tool result; nothing may be claimed as added, removed or marked unless a tool did it); one more try, then an answer composed from the calendar.',
+    offline: 'Deterministic plan (due reviews, exam topics, weak quiz topics, struggles, then ready topics at the student’s level and focus) and, in ask mode, rule-based intents (today, week, reviews, next exam, progress, add/remove a date, review done) over the same tools.',
+    run: (task, ctx) => (task.question ? runCoachAsk({ question: task.question, today: task.today || ctx.today }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId }) : runCoach({ goal: task.goal, today: task.today || ctx.today }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId })),
   }),
   quiz: defineAgent({
     id: 'quiz',
@@ -139,18 +138,6 @@ export const AGENTS = {
     verifier: 'verify_question re-runs the generator, recomputes the answer key, checks exactly one option is correct and that the wording keeps every number of the data; only verified questions are published. Answers are re-checked against a fresh run.',
     offline: 'A fixed plan (history → make → template wording → verify → publish) over the same tools.',
     run: (task, ctx) => runQuiz({ algorithmId: task.algorithmId, count: task.count }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId, quizzes: ctx.quizzes || ctx.checkpointer }),
-  }),
-  teacher: defineAgent({
-    id: 'teacher',
-    name: 'Teacher agent',
-    role: 'Answers class-level questions (weakest topics, common mistakes) over aggregate, anonymous data. Admin only.',
-    systemPrompt: TEACHER_SYSTEM,
-    tools: TEACHER_TOOLS,
-    budgets: { maxTurns: 8, maxCalls: 9, maxTokens: 24000, timeMs: 30000 },
-    memory: { shortTerm: 'Tool results of this question.', longTerm: 'The previous answer’s snapshot (weakest topics) to report changes; aggregates are computed from all profiles.' },
-    verifier: 'Every number in the answer must appear in a tool result; no student ids; groups under 3 students are suppressed before any tool sees them.',
-    offline: 'Fixed query plan (overview → weakest topics → code issues) and an answer composed from those results.',
-    run: (task, ctx) => runTeacher({ question: task.question }, { llm: ctx.llm, store: ctx.store, history: ctx.teacherHistory || ctx.checkpointer }),
   }),
 }
 

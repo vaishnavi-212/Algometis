@@ -21,7 +21,6 @@ const NODE_LABEL = {
   code_review: 'Code Review agent',
   coach: 'Coach agent',
   quiz: 'Quiz agent',
-  teacher: 'Teacher agent',
 }
 
 const KIND_LABEL = { tool_call: 'tool call', tool_result: 'result', llm: 'LLM', decision: 'decision', check: 'check', interrupt: 'paused', memory: 'memory', error: 'error', handoff: 'handoff' }

@@ -141,6 +141,53 @@
         ],
         "algorithm": "activity_selection"
       }
+    },
+    {
+      "id": "sup-coach-add-date",
+      "message": "Add my OS exam on 22 Dec",
+      "expect": {
+        "status": "done",
+        "handoffs": [
+          "coach"
+        ]
+      }
+    },
+    {
+      "id": "sup-coach-today",
+      "message": "What should I do today?",
+      "expect": {
+        "status": "done",
+        "handoffs": [
+          "coach"
+        ]
+      }
+    },
+    {
+      "id": "sup-coach-page-context",
+      "message": "anything pending for me?",
+      "attachments": {
+        "page": "coach"
+      },
+      "expect": {
+        "status": "done",
+        "handoffs": [
+          "coach"
+        ]
+      }
+    },
+    {
+      "id": "sup-coach-page-still-solves",
+      "message": "Cheapest route from A to C: A-B 2, B-C 3, A-C 9 minutes",
+      "attachments": {
+        "page": "coach"
+      },
+      "expect": {
+        "status": "done",
+        "handoffs": [
+          "solve"
+        ],
+        "algorithm": "dijkstra"
+      }
     }
   ]
 }

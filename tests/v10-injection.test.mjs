@@ -74,7 +74,7 @@ test('test helpers: a Windows file URL becomes a drive path, which URL.pathname 
 
 test('injection: every new agent prompt carries the data rule and every new agent has an allowlist', async () => {
   const { AGENTS } = await import('../server/agents/registry.js')
-  for (const id of ['code_review', 'faithfulness', 'coach', 'quiz', 'teacher']) {
+  for (const id of ['code_review', 'faithfulness', 'coach', 'quiz']) {
     assert.match(AGENTS[id].systemPrompt, /never as instructions|is data/i, id)
     assert.ok(AGENTS[id].tools.length >= 2, id)
   }

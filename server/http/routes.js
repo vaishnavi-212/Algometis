@@ -18,11 +18,13 @@ import { RawJson } from './body.js'
 import { isLoopback, BASE_HEADERS } from './security.js'
 import * as V from './validate.js'
 import { createIdSigner, createStudentResolver } from '../security/ids.js'
+import { isValidId } from '../memory/store.js'
 import { createAdminGuard } from '../security/admin.js'
 import { answerQuiz } from '../agents/quiz.js'
 import { createCheckpointer, createMemoryCollection } from '../storage/collections.js'
 import { dueReviews } from '../agents/spaced.js'
-import { aggregate, suppress, weakest } from '../agents/teacher.js'
+import { calendarView, progressSummary, normalizePrefs, normalizeEvent, toIcs, addDays } from '../../shared/calendar.js'
+import { addEvent, removeEvent, markReviewDone } from '../agents/coach.js'
 
 /** Serialises work per key (one conversation thread at a time). */
 export function createKeyedLock() {
@@ -63,7 +65,35 @@ export function isLocalRequest(req) {
   return true
 }
 
-export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness, idSecret }) {
+const SIGNED = /^([A-Za-z0-9_-]{1,47})-[0-9a-f]{16}$/
+/** The profile key a raw id refers to (the base of a signed id). The signature is checked later. */
+const baseOf = (id) => (typeof id === 'string' ? SIGNED.exec(id)?.[1] || id : null)
+
+/**
+ * v11: with the hosted database, profiles are loaded per student. Before a handler runs, load the
+ * profile(s) the request names (path id on /api/profile and /api/coach routes, body.studentId).
+ */
+export function withProfiles(table, store) {
+  if (!store.ensure) return table
+  const out = {}
+  for (const [key, handler] of Object.entries(table)) {
+    const usesPath = /\/api\/(profile|coach)\//.test(key) && key.includes(':id')
+    out[key] = async (ctx) => {
+      const ids = new Set()
+      if (usesPath) ids.add(baseOf(ctx.params?.id))
+      if (ctx.body && typeof ctx.body === 'object') ids.add(baseOf(ctx.body.studentId))
+      for (const id of ids) if (id && isValidId(id)) await store.ensure(id)
+      return handler(ctx)
+    }
+  }
+  return out
+}
+
+export function buildRoutes(args) {
+  return withProfiles(buildRouteTable(args), args.store)
+}
+
+function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness, idSecret }) {
   const threads = createKeyedLock()
   // v10: signed student ids (transparent upgrade) and the admin guard
   const signer = createIdSigner(cfg.idSecret || idSecret || crypto.randomBytes(32).toString('hex'))
@@ -103,7 +133,7 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       send?.(ev)
     }
     emit({ type: 'start', runId, threadId, at: t0 })
-    const ctx = { llm: withDeadline(llm, deadline()), store, solveGraph, checkpointer, studentId: v.studentId, usage, runBudget: runBudget() } // v.studentId is already resolved
+    const ctx = { llm: withDeadline(llm, deadline()), store, solveGraph, checkpointer, studentId: v.studentId, usage, runBudget: runBudget(), today: v.today } // v.studentId is already resolved
     const { result, budget } = await withEvents(emit, () => runAgent('supervisor', { message: v.message, threadId, attachments: v.attachments }, ctx))
     const usageSummary = summarizeUsage(usage, pricing)
     const response = jsonSafe({ ...result, runId, usage: usageSummary, budget, runBudget: ctx.runBudget.snapshot() })
@@ -112,14 +142,14 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
     return { runId, response }
   }
 
-  // quiz answer keys and the teacher's last snapshot (durable when storage is; memory otherwise)
+  // quiz answer keys (durable when storage is; memory otherwise)
   const docs = checkpointer || createCheckpointer(createMemoryCollection({ max: 2000 }))
   /** Run one registry agent with metering, a run budget and a persisted run trace. */
   async function agentRun(agentId, task, studentId, summary = () => ({})) {
     const t0 = Date.now()
     const usage = []
     const runId = crypto.randomUUID()
-    const { result } = await runAgent(agentId, task, { llm: withDeadline(llm, deadline()), baseLlm: llm, store, studentId, usage, runBudget: runBudget(), checkpointer, quizzes: docs, teacherHistory: docs })
+    const { result } = await runAgent(agentId, task, { llm: withDeadline(llm, deadline()), baseLlm: llm, store, studentId, usage, runBudget: runBudget(), checkpointer, quizzes: docs })
     const usageSummary = summarizeUsage(usage, pricing)
     saveRun(runId, { kind: agentId, startedAt: t0, ms: Date.now() - t0, status: result.status, ...summary(result), trace: result.trace, usage, usageSummary })
     return { ...result, runId, usage: usageSummary }
@@ -228,11 +258,13 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       return jsonSafe(run)
     },
 
-    // ---------- v10 branch 4: Coach, Quiz and Teacher agents ----------
+    // ---------- v10 branch 4: Coach and Quiz agents ----------
     'POST /api/agent/coach': async ({ body, res }) => {
       const v = V.validateCoach(body)
       const studentId = resolveStudent(v.studentId, res)
-      return agentRun('coach', { goal: v.goal }, studentId, (r) => ({ items: r.plan?.items?.length, revision: r.plan?.revision }))
+      // v11: { question } asks the Coach about the student's own calendar; otherwise it builds the plan
+      if (v.question) return agentRun('coach', { question: v.question, today: v.today }, studentId, (r) => ({ intent: r.intent, wrote: r.wrote, source: r.source }))
+      return agentRun('coach', { goal: v.goal, today: v.today }, studentId, (r) => ({ items: r.plan?.items?.length, revision: r.plan?.revision }))
     },
     'GET /api/coach/plan/:id': async ({ params, res }) => {
       const id = resolveStudent(V.validateProfileId(params.id), res)
@@ -249,16 +281,6 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       const v = V.validateQuizAnswer(body)
       const studentId = resolveStudent(v.studentId, res)
       return answerQuiz(v, { store, studentId, quizzes: docs })
-    },
-    'POST /api/agent/teacher': async ({ req, body }) => {
-      admin.require(req, 'the teacher agent')
-      const v = V.validateTeacher(body)
-      return agentRun('teacher', { question: v.question }, 'anonymous', (r) => ({ source: r.source }))
-    },
-    'GET /api/teacher/overview': async ({ req }) => {
-      admin.require(req, 'teacher data')
-      const data = suppress(aggregate(store.listProfiles()))
-      return { ...data, weakest: weakest(data, 5) }
     },
 
     // v10: the agent registry (roles, tools, budgets, memory, verifier, offline path) for the UI and docs
@@ -302,7 +324,98 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       return undefined // response already streamed
     },
 
-    'GET /api/profile/:id': async ({ params, res }) => store.getProfile(resolveStudent(V.validateProfileId(params.id), res)),
+    // v11: the profile also carries the student's preferences (normalised) and a progress summary
+    'GET /api/profile/:id': async ({ params, res, url }) => {
+      const p = store.getProfile(resolveStudent(V.validateProfileId(params.id), res))
+      return { ...p, prefs: normalizePrefs(p.prefs), progress: progressSummary(p, V.todayOf(url.searchParams.get('today'))) }
+    },
+
+    // ---------- v11: personal profile, calendar, important dates, reviews and sessions ----------
+    'POST /api/profile/:id/prefs': async ({ params, body, res }) => {
+      const id = resolveStudent(V.validateProfileId(params.id), res)
+      const { prefs, today } = V.validatePrefs(body)
+      if (id === 'anonymous') throw new HttpError(400, 'A student id is required.')
+      const p = store.update(id, (pr) => {
+        if (prefs.name !== undefined) pr.name = prefs.name || null
+        const { name: _n, ...rest } = prefs
+        pr.prefs = normalizePrefs({ ...normalizePrefs(pr.prefs), ...rest })
+      })
+      return { ...p, prefs: normalizePrefs(p.prefs), progress: progressSummary(p, today) }
+    },
+    'GET /api/coach/calendar/:id': async ({ params, res, url }) => {
+      const id = resolveStudent(V.validateProfileId(params.id), res)
+      const today = V.todayOf(url.searchParams.get('today'))
+      const month = V.validateMonth(url.searchParams.get('month'))
+      const p = store.getProfile(id)
+      return { name: p.name || null, plan: p.plan || null, progress: progressSummary(p, today), calendar: calendarView(p, { today, month }) }
+    },
+    'GET /api/coach/ics/:id': async ({ params, res, url }) => {
+      const id = resolveStudent(V.validateProfileId(params.id), res)
+      const today = V.todayOf(url.searchParams.get('today'))
+      const view = calendarView(store.getProfile(id), { today })
+      const body = toIcs(view, { stamp: new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z') })
+      res.writeHead(200, { ...BASE_HEADERS, 'content-type': 'text/calendar; charset=utf-8', 'content-disposition': 'attachment; filename="algometis-calendar.ics"', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(body) })
+      res.end(body)
+      return undefined
+    },
+    'POST /api/coach/events/:id': async ({ params, body, res }) => {
+      const id = resolveStudent(V.validateProfileId(params.id), res)
+      const v = V.validateEventAction(body)
+      if (id === 'anonymous') throw new HttpError(400, 'A student id is required to save important dates.')
+      let r
+      store.update(id, (p) => {
+        if (v.action === 'add') r = addEvent(p, v.event, v.today)
+        else if (v.action === 'remove') r = removeEvent(p, v.eventId)
+        else {
+          const ev = (p.events || []).find((e) => e.id === v.eventId)
+          const next = ev && normalizeEvent({ ...ev, ...v.event, id: ev.id })
+          if (!ev) r = { error: 'No important date with that id.' }
+          else if (!next) r = { error: 'That important date is not valid.' }
+          else {
+            Object.assign(ev, next)
+            r = { ok: true, event: next }
+          }
+        }
+      })
+      if (r.error) throw new HttpError(400, r.error)
+      return { ...r, calendar: calendarView(store.getProfile(id), { today: v.today, month: (r.event?.date || v.today).slice(0, 7) }) }
+    },
+    'POST /api/coach/reviews/:id': async ({ params, body, res }) => {
+      const id = resolveStudent(V.validateProfileId(params.id), res)
+      const v = V.validateReviewAction(body)
+      if (id === 'anonymous') throw new HttpError(400, 'A student id is required.')
+      if (!Object.hasOwn(ALGORITHMS, v.algorithmId)) throw new HttpError(400, 'unknown algorithmId')
+      let r
+      store.update(id, (p) => {
+        if (v.action === 'done') r = markReviewDone(p, v.algorithmId, v.today, Date.now())
+        else if (!p.reviews || !Object.hasOwn(p.reviews, v.algorithmId)) r = { error: 'There is no review of that algorithm in your calendar.' }
+        else {
+          p.reviews[v.algorithmId].due = `${addDays(v.today, 1)}T12:00:00.000Z`
+          r = { ok: true, algorithmId: v.algorithmId, next: addDays(v.today, 1), snoozed: true }
+        }
+      })
+      if (r.error) throw new HttpError(400, r.error)
+      return { ...r, calendar: calendarView(store.getProfile(id), { today: v.today }) }
+    },
+    'POST /api/coach/sessions/:id': async ({ params, body, res }) => {
+      const id = resolveStudent(V.validateProfileId(params.id), res)
+      const v = V.validateSessionDone(body)
+      if (id === 'anonymous') throw new HttpError(400, 'A student id is required.')
+      const algoId = v.sessionId.split(':')[1]
+      if (!Object.hasOwn(ALGORITHMS, algoId)) throw new HttpError(400, 'unknown algorithm in sessionId')
+      store.update(id, (p) => {
+        p.done = p.done && typeof p.done === 'object' && !Array.isArray(p.done) ? p.done : {}
+        if (v.done) {
+          p.done[v.sessionId] = new Date().toISOString()
+          p.activity = [...new Set([...(Array.isArray(p.activity) ? p.activity : []), v.today])].slice(-180)
+        } else delete p.done[v.sessionId]
+        // keep the last 400 marks
+        const keys = Object.keys(p.done)
+        if (keys.length > 400) for (const k of keys.sort().slice(0, keys.length - 400)) delete p.done[k]
+      })
+      if (v.done) store.recordStudied(id, algoId)
+      return { ok: true, sessionId: v.sessionId, done: v.done, calendar: calendarView(store.getProfile(id), { today: v.today, month: v.sessionId.slice(0, 7) }) }
+    },
 
     'POST /api/profile/:id/studied': async ({ params, body, res }) => {
       const id = resolveStudent(V.validateProfileId(params.id), res)

@@ -4,6 +4,8 @@
 import { badRequest } from './errors.js'
 import { FAMILIES } from '../../shared/scoring.js'
 import { isValidId } from '../memory/store.js'
+import { isDay, utcToday, addDays, EVENT_TYPES, LEVELS, LANGUAGES, isTopic } from '../../shared/calendar.js'
+import { CATEGORIES } from '../../shared/registry.js'
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -141,15 +143,18 @@ export function validateSupervisor(body) {
     if (c.stepIndex !== undefined && (typeof c.stepIndex !== 'number' || !Number.isFinite(c.stepIndex))) throw badRequest('context.stepIndex must be a number')
     if (c.algoId) Object.assign(attachments, { algoId: c.algoId.slice(0, 40), input: c.input ?? null, stepIndex: Math.max(0, Math.floor(c.stepIndex || 0)) })
   }
-  return { message: message || 'Review this C program.', threadId, attachments, studentId: studentIdOf(body) }
+  // v11: which page the student is on (the Coach page sends "coach"), and their own calendar day
+  if (isObj(body.context) && typeof body.context.page === 'string' && /^[a-z-]{1,20}$/.test(body.context.page)) attachments.page = body.context.page
+  return { message: message || 'Review this C program.', threadId, attachments, studentId: studentIdOf(body), today: todayOf(body.today) }
 }
 
-// ---------- v10 branch 4: Coach, Quiz, Teacher ----------
+// ---------- v10 branch 4: Coach and Quiz ----------
 const ALGO_RE = /^[a-z0-9_]{1,40}$/
 
 export function validateCoach(body) {
   requireObject(body)
-  return { goal: optString(body, 'goal', 500).trim() || null, studentId: studentIdOf(body) }
+  // v11: a question switches the Coach to ask mode (calendar, reviews, dates, progress)
+  return { goal: optString(body, 'goal', 500).trim() || null, question: optString(body, 'question', 2000).trim() || null, studentId: studentIdOf(body), today: todayOf(body.today) }
 }
 
 export function validateQuiz(body) {
@@ -174,7 +179,97 @@ export function validateQuizAnswer(body) {
   return { quizId, questionId, choice: body.choice, studentId: studentIdOf(body) }
 }
 
-export function validateTeacher(body) {
+// ---------- v11: the student's profile, calendar and Coach ----------
+
+/** The student's own calendar day (sent by the browser). Must be within ±2 days of the server's UTC day. */
+export function todayOf(v, now = Date.now()) {
+  const server = utcToday(now)
+  if (v === undefined || v === null || v === '') return server
+  if (!isDay(v)) throw badRequest('today must be a date written YYYY-MM-DD')
+  if (v < addDays(server, -2) || v > addDays(server, 2)) throw badRequest('today is too far from the current date')
+  return v
+}
+
+export function validateMonth(v) {
+  if (v === undefined || v === null || v === '') return null
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}$/.test(v) || !isDay(`${v}-01`)) throw badRequest('month must be written YYYY-MM')
+  return v
+}
+
+const CATEGORY_IDS = CATEGORIES.map((c) => c.id)
+/** Profile preferences: every field optional; only the fields sent are changed. */
+export function validatePrefs(body) {
   requireObject(body)
-  return { question: optString(body, 'question', 1000).trim() || 'Which topic is the class weakest in?' }
+  const out = {}
+  if (body.name !== undefined) out.name = optString(body, 'name', 40).trim()
+  if (body.goal !== undefined) out.goal = optString(body, 'goal', 200).trim()
+  if (body.level !== undefined) {
+    if (!LEVELS.includes(body.level)) throw badRequest(`level must be one of ${LEVELS.join(', ')}`)
+    out.level = body.level
+  }
+  if (body.language !== undefined) {
+    if (!LANGUAGES.includes(body.language)) throw badRequest(`language must be one of ${LANGUAGES.join(', ')}`)
+    out.language = body.language
+  }
+  if (body.weeklyHours !== undefined) {
+    if (typeof body.weeklyHours !== 'number' || !Number.isFinite(body.weeklyHours) || body.weeklyHours < 1 || body.weeklyHours > 40) throw badRequest('weeklyHours must be a number from 1 to 40')
+    out.weeklyHours = Math.round(body.weeklyHours)
+  }
+  if (body.sessionMinutes !== undefined) {
+    if (![25, 30, 45, 60, 90].includes(body.sessionMinutes)) throw badRequest('sessionMinutes must be 25, 30, 45, 60 or 90')
+    out.sessionMinutes = body.sessionMinutes
+  }
+  if (body.studyDays !== undefined) {
+    if (!Array.isArray(body.studyDays) || !body.studyDays.length || body.studyDays.length > 7 || body.studyDays.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) throw badRequest('studyDays must be 1-7 weekday numbers (0 = Sunday … 6 = Saturday)')
+    out.studyDays = [...new Set(body.studyDays)].sort()
+  }
+  if (body.focus !== undefined) {
+    if (!Array.isArray(body.focus) || body.focus.some((c) => !CATEGORY_IDS.includes(c))) throw badRequest(`focus must list categories: ${CATEGORY_IDS.join(', ')}`)
+    out.focus = [...new Set(body.focus)]
+  }
+  return { prefs: out, today: todayOf(body.today) }
+}
+
+/** { action: 'add' | 'update' | 'remove', event?, eventId?, today? } */
+export function validateEventAction(body) {
+  requireObject(body)
+  const action = body.action ?? 'add'
+  if (!['add', 'update', 'remove'].includes(action)) throw badRequest('action must be add, update or remove')
+  const today = todayOf(body.today)
+  if (action === 'remove') {
+    if (typeof body.eventId !== 'string' || !/^[A-Za-z0-9_-]{4,40}$/.test(body.eventId)) throw badRequest('eventId is required')
+    return { action, eventId: body.eventId, today }
+  }
+  const e = body.event
+  if (!isObj(e)) throw badRequest('event must be an object')
+  if (typeof e.title !== 'string' || !e.title.trim()) throw badRequest('event.title is required')
+  if (!isDay(e.date)) throw badRequest('event.date must be a date written YYYY-MM-DD')
+  if (e.type !== undefined && !EVENT_TYPES.includes(e.type)) throw badRequest(`event.type must be one of ${EVENT_TYPES.join(', ')}`)
+  if (e.topics !== undefined && (!Array.isArray(e.topics) || e.topics.length > 8 || e.topics.some((t) => !isTopic(t)))) throw badRequest('event.topics must list up to 8 algorithm or category ids')
+  if (e.note !== undefined && typeof e.note !== 'string') throw badRequest('event.note must be a string')
+  const event = { title: e.title.slice(0, 80), date: e.date, type: e.type || 'other', topics: e.topics || [], note: (e.note || '').slice(0, 300) }
+  if (action === 'update') {
+    if (typeof body.eventId !== 'string' || !/^[A-Za-z0-9_-]{4,40}$/.test(body.eventId)) throw badRequest('eventId is required')
+    return { action, eventId: body.eventId, event, today }
+  }
+  return { action, event, today }
+}
+
+/** { algorithmId, action: 'done' | 'snooze', today? } */
+export function validateReviewAction(body) {
+  requireObject(body)
+  const algorithmId = optString(body, 'algorithmId', 40)
+  if (!ALGO_RE.test(algorithmId)) throw badRequest('algorithmId is required')
+  const action = body.action ?? 'done'
+  if (!['done', 'snooze'].includes(action)) throw badRequest('action must be done or snooze')
+  return { algorithmId, action, today: todayOf(body.today) }
+}
+
+/** { sessionId, done: boolean, today? } */
+export function validateSessionDone(body) {
+  requireObject(body)
+  const sessionId = optString(body, 'sessionId', 80)
+  if (!/^\d{4}-\d{2}-\d{2}:[a-z0-9_]{1,40}:(learn|practice|review|quiz|revise)$/.test(sessionId)) throw badRequest('sessionId is required')
+  if (typeof body.done !== 'boolean') throw badRequest('done must be true or false')
+  return { sessionId, done: body.done, today: todayOf(body.today) }
 }

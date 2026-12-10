@@ -12,17 +12,6 @@ const LINKS = [
   ['practice', 'Practice', '#/practice'],
   ['coach', 'Coach', '#/coach'], // v10
 ]
-// v10: the Teacher page is admin only. Its link shows on a loopback host (where the server treats the
-// client as admin when no ADMIN_TOKEN is set) or once an admin token is saved in this tab.
-const TEACHER_LINK = ['teacher', 'Teacher', '#/teacher']
-function showTeacher() {
-  try {
-    return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname) || !!sessionStorage.getItem('algometis.adminToken')
-  } catch {
-    return false
-  }
-}
-
 function Search() {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
@@ -255,13 +244,7 @@ function NavMore({ items, page }) {
 }
 
 export function Navbar({ page, look, onLook, health }) {
-  const [teacher, setTeacher] = useState(showTeacher)
-  useEffect(() => {
-    const on = () => setTeacher(showTeacher())
-    window.addEventListener('algometis:admin', on)
-    return () => window.removeEventListener('algometis:admin', on)
-  }, [])
-  const links = teacher ? [...LINKS, TEACHER_LINK] : LINKS
+  const links = LINKS
   const extra = links.slice(5) // v10 pages: inline on wide and phone screens, in "More" in between (CSS)
   return (
     <header className="nav">

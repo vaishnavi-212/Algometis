@@ -120,6 +120,7 @@ function coachStep(messages, hint) {
   const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${n}`, name, args }] })
   if (!done.has('get_profile')) return call('get_profile')
   if (!done.has('get_quiz_history')) return call('get_quiz_history')
+  if (!done.has('get_calendar')) return call('get_calendar', { days: 21 })
   const scheduled = new Set((hint.scheduled || []).map((s) => s.algorithmId))
   const weak = (hint.weak || []).find((id) => !scheduled.has(id))
   if (weak) return call('schedule_review', { algorithmId: weak, days: 1, reason: 'Weak quiz results: review tomorrow.' })
@@ -128,11 +129,17 @@ function coachStep(messages, hint) {
   return call('save_plan', { items: hint.proposal })
 }
 
-function teacherStep(hint) {
+// v11: the Coach answering the student's own questions (intent rules over the calendar tools)
+function coachAskStep(hint) {
   const r = hint.results || {}
-  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${Object.keys(r).length}`, name, args }] })
-  for (const name of ['class_overview', 'weakest_topics', 'common_code_issues']) if (!r[name]) return call(name, name === 'weakest_topics' ? { limit: 3 } : {})
-  return call('answer_teacher', { answer: hint.composed })
+  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${Object.keys(r).length}_${hint.attempts || 0}`, name, args }] })
+  const it = hint.intent || { intent: 'today' }
+  if (!r.get_calendar) return call('get_calendar', { days: 14 })
+  if (it.intent === 'progress' && !r.get_profile) return call('get_profile')
+  if (it.intent === 'add_event' && !r.add_important_date) return call('add_important_date', { title: it.title, date: it.date, type: it.type, topics: it.topics })
+  if (it.intent === 'remove_event' && !r.remove_important_date && hint.removeId) return call('remove_important_date', { eventId: hint.removeId })
+  if (it.intent === 'review_done' && !r.mark_review_done) return call('mark_review_done', { algorithmId: it.algorithmId })
+  return call('answer_student', { answer: hint.composed })
 }
 
 const lastUserIndex = (messages) => {
@@ -199,6 +206,8 @@ function tutorStep(messages, hint) {
 const WANTS_EXPLAIN = /\b(explain|walk me through|step by step|step-by-step|how does (it|that|this) work|teach me|show me how)\b/i
 const WANTS_QUIZ = /\b(quiz|test) me\b|\bgive me (a )?(short )?(quiz|test)\b|\bpractice questions\b|^\s*quiz\b/i
 const WANTS_PLAN = /what (should|do|can) i (study|learn|revise|do) next|study plan|learning (path|plan)|what to (study|learn|revise)|plan my (study|learning|week)|what should i revise/i
+// v11: questions about the student's own calendar, reviews, dates and progress go to the Coach (ask mode)
+const WANTS_COACH = /\bmy (calendar|schedule|exams?|deadlines?|reviews?|plan|progress|streak|study (plan|days?)|important dates?)\b|\b(add|remind|put|note|save|remove|delete|cancel)\b.*\b(exam|test|deadline|assignment|interview|contest|mid-?sem|end-?sem|viva)\b|\bwhat should i (do|study|revise) (today|tomorrow|this week)\b|\bpending reviews?\b|\breviews? (due|pending)\b|\b(due|pending) reviews?\b|\bwhen is my\b|\bhow am i doing\b|\b(i )?(reviewed|revised)\b.*\breview\b|\bmark\b.*\breview\b.*\bdone\b/i
 function supervisorStep(hint) {
   const call = (name, args) => ({ text: '', toolCalls: [{ id: `mock_${name}_${(hint.handoffs || []).length}`, name, args }] })
   const handoffs = hint.handoffs || []
@@ -209,6 +218,7 @@ function supervisorStep(hint) {
     if (hint.algoId) return call('handoff_to', { agent: 'tutor', task: text })
     if (WANTS_QUIZ.test(t)) return call('handoff_to', { agent: 'quiz', task: 'Make a short quiz for the student.' })
     if (WANTS_PLAN.test(t)) return call('handoff_to', { agent: 'coach', task: 'Plan what the student should study next.' })
+    if (WANTS_COACH.test(t) || (hint.page === 'coach' && !guessFamily(t) && !DSA_TERMS.test(t))) return call('handoff_to', { agent: 'coach', task: 'Answer the student’s question about their own study calendar.' })
     const words = t.split(/\s+/).filter(Boolean).length
     if (!hint.asked && words < 4 && !guessFamily(t) && !DSA_TERMS.test(t)) return call('ask_student', { question: 'Could you tell me a bit more? Describe the real-world task (for example "the fastest route between 5 places"), paste your C code for a review, or ask about an algorithm.' })
     return call('handoff_to', { agent: 'solve', task: 'Find the best algorithm for the student’s problem.' })
@@ -251,9 +261,7 @@ export function createMock() {
         case 'quiz':
           return quizStep(hint)
         case 'coach':
-          return coachStep(messages, hint)
-        case 'teacher':
-          return teacherStep(hint)
+          return hint.ask ? coachAskStep(hint) : coachStep(messages, hint)
         default:
           return { text: 'OK.', toolCalls: [] }
       }
