@@ -93,3 +93,13 @@ test('shown topological sort matches the generator, and throws on a cycle', asyn
   assert.throws(() => topo({ a: ['b'], b: ['a'] }), /cycle/)
   assert.ok(cycles >= 0)
 })
+
+test('shown A* matches the generator (cost to the target)', async () => {
+  const aStar = await shown('astar')
+  for (const input of cases('astar')) assert.equal(aStar(adjList(input, true), input.source, input.target, input.heuristic ?? {}), run('astar', input).cost, JSON.stringify(input))
+})
+
+test('shown edit distance matches the generator', async () => {
+  const editDistance = await shown('edit_distance')
+  for (const input of cases('edit_distance')) assert.equal(editDistance(input.a, input.b), run('edit_distance', input).distance)
+})

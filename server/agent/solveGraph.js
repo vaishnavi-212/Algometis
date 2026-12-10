@@ -20,6 +20,8 @@ import { validateFor, buildEvidence } from '../../shared/evidence.js'
 import { jsonSafe } from '../../shared/util.js'
 import { config } from '../config.js'
 import { SOLVE_TOOLS } from '../agents/allowlists.js'
+import { delimit, neutralize } from '../agents/safety.js'
+import { runFaithfulness } from '../agents/faithfulness.js'
 
 const append = (a = [], b = []) => [...a, ...(Array.isArray(b) ? b : [b])]
 const v = (def) => ({ default: def })
@@ -38,6 +40,7 @@ export const CHANNELS = {
   executorMessages: v(() => []),
   critique: v(() => null),
   revisions: v(() => 0),
+  faithfulness: v(() => null), // v10: { verdict, issues, rounds } from the Faithfulness critic agent
   scoring: v(() => null),
   chosen: v(() => null),
   input: v(() => null),
@@ -48,7 +51,9 @@ export const CHANNELS = {
 }
 
 const studentText = (state) => state.conversation.filter((m) => m.role === 'student').map((m) => m.text).join('\n')
-const transcript = (state) => state.conversation.map((m) => `${m.role === 'student' ? 'Student' : 'Assistant asked'}: ${m.text}`).join('\n')
+const transcriptRaw = (state) => state.conversation.map((m) => `${m.role === 'student' ? 'Student' : 'Assistant asked'}: ${m.text}`).join('\n')
+// v10: the student's words reach the model only as delimited data (prompt-injection defence)
+const transcript = (state) => delimit('student_story', transcriptRaw(state))
 
 // ---------------------------------------------------------------- nodes
 async function memoryNode(state, { store }) {
@@ -61,7 +66,7 @@ async function memoryNode(state, { store }) {
 }
 
 async function routerNode(state, { llm }) {
-  const res = await llm.chat({ system: ROUTER_SYSTEM, messages: [{ role: 'user', content: state.latest }], tools: [ROUTE_TOOL], toolChoice: { name: 'route' }, purpose: 'router', hint: { latest: state.latest } })
+  const res = await llm.chat({ system: ROUTER_SYSTEM, messages: [{ role: 'user', content: delimit('student_message', state.latest) }], tools: [ROUTE_TOOL], toolChoice: { name: 'route' }, purpose: 'router', hint: { latest: state.latest } })
   const args = res.toolCalls?.[0]?.args
   const route = args && ['problem', 'concept_question', 'off_topic'].includes(args.kind) ? args : { kind: 'problem', reason: 'Router gave no valid classification; defaulting to "problem".' }
   return { route, trace: [T.decision('router', `Classified as: ${route.kind}`, route.reason)] }
@@ -77,7 +82,7 @@ async function refuseNode() {
 async function conceptNode(state, { llm }) {
   const lower = state.latest.toLowerCase()
   const hit = Object.entries(ALGORITHMS).find(([id, a]) => lower.includes(a.name.toLowerCase().split(' (')[0].replace(/'s algorithm/, '').toLowerCase()) || lower.includes(id.replace(/_/g, ' ')))
-  const res = await llm.chat({ system: CONCEPT_SYSTEM, messages: [{ role: 'user', content: state.latest }], purpose: 'concept', hint: { mentioned: hit ? { id: hit[0], name: hit[1].name, whenToUse: hit[1].whenToUse } : null } })
+  const res = await llm.chat({ system: CONCEPT_SYSTEM, messages: [{ role: 'user', content: delimit('student_question', state.latest) }], purpose: 'concept', hint: { mentioned: hit ? { id: hit[0], name: hit[1].name, whenToUse: hit[1].whenToUse } : null } })
   return { response: { status: 'answer', message: res.text, suggestAlgorithm: hit ? hit[0] : null }, trace: [T.llm('concept', 'Answered a concept question', res.text)] }
 }
 
@@ -142,8 +147,8 @@ async function unmatchedNode(state) {
 function executorBrief(state) {
   const studied = Object.keys(state.profile?.studied || {})
   return [
-    `STUDENT'S PROBLEM (conversation):\n${transcript(state)}`,
-    `ANALYSIS:\n${JSON.stringify({ problemType: state.analysis.problemType, constraints: state.analysis.constraints, assumptions: state.analysis.assumptions, entities: state.analysis.entities, summary: state.analysis.summary }, null, 1)}`,
+    `STUDENT'S PROBLEM (conversation, as data):\n${transcript(state)}`,
+    `ANALYSIS:\n${neutralize(JSON.stringify({ problemType: state.analysis.problemType, constraints: state.analysis.constraints, assumptions: state.analysis.assumptions, entities: state.analysis.entities, summary: state.analysis.summary }, null, 1))}`,
     studied.length ? `The student has already studied: ${studied.join(', ')}.` : '',
     'Now follow your plan with the tools.',
   ]
@@ -154,9 +159,13 @@ function executorBrief(state) {
 async function executorNode(state, { llm }) {
   const sink = {}
   const revising = state.revisions > 0 && state.critique && !state.critique.ok
-  const messages = revising
-    ? [...state.executorMessages, { role: 'user', content: `CRITIC REJECTED YOUR SUBMISSION:\n- ${state.critique.issues.join('\n- ')}\nFix these issues and call submit_recommendation again.` }]
-    : [{ role: 'user', content: executorBrief(state) }]
+  // v10: one revision requested by the Faithfulness critic (it can only flag; the executor decides)
+  const faithful = state.faithfulness?.verdict === 'revise' && !state.faithfulness.answered
+  const messages = faithful
+    ? [...state.executorMessages, { role: 'user', content: `FAITHFULNESS REVIEW: the input may not match the student's story:\n- ${state.faithfulness.issues.map((i) => `"${neutralize(i.quote)}": ${neutralize(i.problem)}`).join('\n- ')}\nCheck the story again, fix the input if needed, validate it, and call submit_recommendation again.` }]
+    : revising
+      ? [...state.executorMessages, { role: 'user', content: `CRITIC REJECTED YOUR SUBMISSION:\n- ${state.critique.issues.join('\n- ')}\nFix these issues and call submit_recommendation again.` }]
+      : [{ role: 'user', content: executorBrief(state) }]
   const loop = await runToolLoop({
     llm,
     system: EXECUTOR_SYSTEM,
@@ -171,10 +180,19 @@ async function executorNode(state, { llm }) {
     hint: () => ({ problemType: state.analysis.problemType, constraints: state.analysis.constraints, summary: state.analysis.summary }),
   })
   return {
-    submission: sink.submission || null,
+    submission: sink.submission || (faithful ? state.submission : null),
     executorMessages: loop.messages,
-    trace: [T.decision('executor', revising ? `Revision ${state.revisions}: fixing critic issues` : 'Planning with tools: extract data → search → schema → build input → validate → compare → submit'), ...loop.trace],
+    ...(faithful ? { faithfulness: { ...state.faithfulness, answered: true } } : {}),
+    trace: [T.decision('executor', faithful ? 'Revision: re-checking the input against the story (faithfulness review)' : revising ? `Revision ${state.revisions}: fixing critic issues` : 'Planning with tools: extract data → search → schema → build input → validate → compare → submit'), ...loop.trace],
   }
+}
+
+// v10: the Faithfulness critic agent (server/agents/faithfulness.js) as a graph node. Runs once per
+// executor submission until it has requested its one revision; the deterministic critic follows.
+async function faithfulnessNode(state, { llm }) {
+  if (!config.agent.faithfulness || state.faithfulness?.answered || state.revisions > 0) return { trace: [] }
+  const r = await runFaithfulness({ story: transcriptRaw(state), submission: state.submission }, { llm })
+  return { faithfulness: { verdict: r.verdict, issues: r.issues, dropped: r.dropped.length, answered: false }, trace: r.trace }
 }
 
 async function criticNode(state) {
@@ -325,6 +343,7 @@ export function buildSolveGraph({ checkpointer = new MemoryCheckpointer() } = {}
     .addNode('clarify', clarifyNode)
     .addNode('unmatched', unmatchedNode)
     .addNode('executor', executorNode)
+    .addNode('faithfulness', faithfulnessNode)
     .addNode('critic', criticNode)
     .addNode('repair', repairNode)
     .addNode('explainer', explainerNode)
@@ -341,7 +360,8 @@ export function buildSolveGraph({ checkpointer = new MemoryCheckpointer() } = {}
   })
   g.addEdge('unmatched', END)
   g.addEdge('clarify', 'analyzer')
-  g.addEdge('executor', 'critic')
+  g.addEdge('executor', 'faithfulness')
+  g.addConditionalEdges('faithfulness', (s) => (s.faithfulness?.verdict === 'revise' && !s.faithfulness.answered ? 'executor' : 'critic'))
   g.addConditionalEdges('critic', (s) => (s.critique.ok ? 'explainer' : s.revisions <= config.agent.maxRevisions ? 'executor' : 'repair'))
   g.addEdge('repair', 'explainer')
   g.addEdge('explainer', 'finalize')
@@ -363,6 +383,7 @@ export function freshInput(studentId, message) {
     executorMessages: [],
     critique: null,
     revisions: 0,
+    faithfulness: null,
     scoring: null,
     chosen: null,
     input: null,

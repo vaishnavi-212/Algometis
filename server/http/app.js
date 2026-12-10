@@ -23,7 +23,7 @@ export function sendJson(res, status, body, extra = {}) {
   res.end(data)
 }
 
-export function createHttpApp({ llm, store, storage, solveGraph, checkpointer, staticDir, cfg, logger = createLogger({ level: cfg.logLevel }), now = () => Date.now(), rateLimiter, extraRoutes = {} }) {
+export function createHttpApp({ llm, store, storage, idSecret, solveGraph, checkpointer, staticDir, cfg, logger = createLogger({ level: cfg.logLevel }), now = () => Date.now(), rateLimiter, extraRoutes = {} }) {
   const metrics = createMetrics()
   const limiter = rateLimiter || createRateLimiter(cfg.rateLimit.classes, { now })
   const statics = createStatic({ dir: staticDir })
@@ -34,7 +34,7 @@ export function createHttpApp({ llm, store, storage, solveGraph, checkpointer, s
     if (!st.ok) return { ready: false, reason: `last save failed: ${st.lastError}`, store: st }
     return { ready: true, store: st }
   }
-  const table = { ...buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness }), ...extraRoutes }
+  const table = { ...buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness, idSecret }), ...extraRoutes }
   const match = compileRoutes(table)
   let server
 

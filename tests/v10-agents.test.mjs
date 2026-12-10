@@ -24,7 +24,7 @@ test('registry: every agent declares role, prompt, allowlist, budgets, memory, v
     assert.ok(Object.isFrozen(a) && Object.isFrozen(a.tools), `${a.id} is frozen`)
     for (const k of ['maxTurns', 'maxCalls', 'maxTokens', 'timeMs']) assert.equal(typeof a.budgets[k], 'number', `${a.id}.budgets.${k}`)
   }
-  assert.deepEqual(Object.keys(AGENTS).sort(), ['code_review', 'solve', 'supervisor', 'tutor'])
+  for (const id of ['code_review', 'solve', 'supervisor', 'tutor']) assert.ok(Object.keys(AGENTS).includes(id), id) // the original four; branch 4 adds more
   assert.equal(getAgent('__proto__'), null)
   assert.equal(listAgents().every((a) => typeof a.systemPromptPreview === 'string' && !('run' in a)), true)
 })
@@ -112,7 +112,7 @@ test('supervisor: several handoffs in one conversation (Solve, then Tutor on the
   assert.match(r.results.tutor.answer, /step 1/i)
   assert.match(r.message, /Insertion sort/)
   const agents = new Set(r._ctx.usage.map((u) => u.agent))
-  assert.deepEqual([...agents].sort(), ['solve', 'supervisor', 'tutor'], 'usage is recorded per agent')
+  assert.deepEqual([...agents].sort(), ['faithfulness', 'solve', 'supervisor', 'tutor'], 'usage is recorded per agent (the Faithfulness critic runs inside Solve)')
 })
 
 test('supervisor: C code goes to Code Review; visualizer context goes to Tutor', async () => {
@@ -256,7 +256,7 @@ test('POST /api/agent/supervisor (JSON) and GET /api/agents', async () => {
     assert.equal(r2.status, 'done')
     assert.equal(r2.recommendation.algorithmId, 'coin_change')
     const agents = await (await fetch(app.base + '/api/agents')).json()
-    assert.deepEqual(agents.agents.map((a) => a.id).sort(), ['code_review', 'solve', 'supervisor', 'tutor'])
+    for (const id of ['code_review', 'solve', 'supervisor', 'tutor']) assert.ok(agents.agents.some((a) => a.id === id), id)
   } finally {
     await app.close()
   }
@@ -274,7 +274,8 @@ test('compatibility: /api/agent/solve keeps its v8 response shape and matches th
     assert.equal(r.recommendation.algorithmId, direct.result.recommendation.algorithmId)
     assert.deepEqual(r.path, direct.result.path)
     const c = await (await postJson(app.base, '/api/agent/solve', { message: 'I want the shortest path between places in my town' })).json()
-    assert.deepEqual(Object.keys(c).sort(), ['message', 'path', 'questions', 'runId', 'status', 'threadId', 'trace'])
+    for (const k of ['message', 'path', 'questions', 'status', 'threadId', 'trace']) assert.ok(k in c, `clarify keeps ${k}`)
+    assert.ok('runId' in c && 'usage' in c, 'new fields are additions')
   } finally {
     await app.close()
   }

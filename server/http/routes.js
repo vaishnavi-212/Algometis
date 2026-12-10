@@ -7,15 +7,22 @@ import { FAMILIES, scoreFamily } from '../../shared/scoring.js'
 import { INPUT_KINDS, deriveFacts } from '../../shared/schemas.js'
 import { buildEvidence, validateFor } from '../../shared/evidence.js'
 import { jsonSafe } from '../../shared/util.js'
-import { analyzeCSubmission } from '../agent/codeReview.js'
 import { runTutor } from '../agent/tutor.js'
 import { runSolve, runAgent, listAgents } from '../agents/registry.js'
 import { withEvents } from '../agent/events.js'
-import { summarizeUsage } from '../agents/budget.js'
+import { summarizeUsage, Budget, meteredLLM } from '../agents/budget.js'
+import { AGENTS } from '../agents/registry.js'
+import { PROVIDERS } from '../config.js'
 import { HttpError } from './errors.js'
 import { RawJson } from './body.js'
 import { isLoopback, BASE_HEADERS } from './security.js'
 import * as V from './validate.js'
+import { createIdSigner, createStudentResolver } from '../security/ids.js'
+import { createAdminGuard } from '../security/admin.js'
+import { answerQuiz } from '../agents/quiz.js'
+import { createCheckpointer, createMemoryCollection } from '../storage/collections.js'
+import { dueReviews } from '../agents/spaced.js'
+import { aggregate, suppress, weakest } from '../agents/teacher.js'
 
 /** Serialises work per key (one conversation thread at a time). */
 export function createKeyedLock() {
@@ -56,8 +63,22 @@ export function isLocalRequest(req) {
   return true
 }
 
-export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness }) {
+export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness, idSecret }) {
   const threads = createKeyedLock()
+  // v10: signed student ids (transparent upgrade) and the admin guard
+  const signer = createIdSigner(cfg.idSecret || idSecret || crypto.randomBytes(32).toString('hex'))
+  const resolveStudent = createStudentResolver({ signer, store })
+  const admin = createAdminGuard({ token: cfg.adminToken, isLocalRequest })
+  const pricing = { prices: cfg.llmPrices || {}, paid: new Set(Object.entries(PROVIDERS).filter(([, p]) => p.paid).map(([k]) => k)) }
+  const runBudget = () => new Budget({ maxTokens: cfg.runTokenBudget ?? Infinity, timeMs: cfg.agentDeadlineMs })
+  /** An LLM metered for one agent inside one run (usage + per-agent and per-run budgets). */
+  const metered = (agentId, usage, parent) => meteredLLM(withDeadline(llm, deadline()), { agent: agentId, budget: new Budget(AGENTS[agentId]?.budgets || {}, { parent }), usage })
+  /** Provider-chain details (key hints, raw errors) are admin-only when ADMIN_TOKEN is set. */
+  const llmStatus = (req) => {
+    const st = llm.status ? llm.status() : null
+    if (!st || !admin.configured || admin.isAdmin(req)) return st
+    return { ...st, chain: st.chain.map((c) => ({ ...c, key: null, lastError: null })) }
+  }
   const traces = storage?.traces
   /** Persist a run record (best-effort: a storage error never fails the request). No copy is made:
    *  the record is encoded (Infinity-safe, server/storage/codec.js) when the batch is written. */
@@ -82,16 +103,30 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       send?.(ev)
     }
     emit({ type: 'start', runId, threadId, at: t0 })
-    const ctx = { llm: withDeadline(llm, deadline()), store, solveGraph, checkpointer, studentId: v.studentId, usage }
+    const ctx = { llm: withDeadline(llm, deadline()), store, solveGraph, checkpointer, studentId: v.studentId, usage, runBudget: runBudget() } // v.studentId is already resolved
     const { result, budget } = await withEvents(emit, () => runAgent('supervisor', { message: v.message, threadId, attachments: v.attachments }, ctx))
-    const response = jsonSafe({ ...result, runId, usage: summarizeUsage(usage), budget })
+    const usageSummary = summarizeUsage(usage, pricing)
+    const response = jsonSafe({ ...result, runId, usage: usageSummary, budget, runBudget: ctx.runBudget.snapshot() })
     emit({ type: 'done', runId, response, at: Date.now() })
-    saveRun(runId, { kind: 'supervisor', threadId, startedAt: t0, ms: Date.now() - t0, status: result.status, handoffs: result.handoffs, usage, events: events.filter((e) => e.type !== 'done') })
+    saveRun(runId, { kind: 'supervisor', threadId, startedAt: t0, ms: Date.now() - t0, status: result.status, handoffs: result.handoffs, usage, usageSummary, events: events.filter((e) => e.type !== 'done') })
     return { runId, response }
   }
 
+  // quiz answer keys and the teacher's last snapshot (durable when storage is; memory otherwise)
+  const docs = checkpointer || createCheckpointer(createMemoryCollection({ max: 2000 }))
+  /** Run one registry agent with metering, a run budget and a persisted run trace. */
+  async function agentRun(agentId, task, studentId, summary = () => ({})) {
+    const t0 = Date.now()
+    const usage = []
+    const runId = crypto.randomUUID()
+    const { result } = await runAgent(agentId, task, { llm: withDeadline(llm, deadline()), baseLlm: llm, store, studentId, usage, runBudget: runBudget(), checkpointer, quizzes: docs, teacherHistory: docs })
+    const usageSummary = summarizeUsage(usage, pricing)
+    saveRun(runId, { kind: agentId, startedAt: t0, ms: Date.now() - t0, status: result.status, ...summary(result), trace: result.trace, usage, usageSummary })
+    return { ...result, runId, usage: usageSummary }
+  }
+
   return {
-    'GET /api/health': async () => ({ ok: true, provider: llm.provider, label: llm.label, model: llm.model, offlineDemo: !!llm.isMock, llm: llm.status ? llm.status() : null }),
+    'GET /api/health': async ({ req }) => ({ ok: true, provider: llm.provider, label: llm.label, model: llm.model, offlineDemo: !!llm.isMock, llm: llmStatus(req) }),
 
     'GET /api/health/ready': async () => {
       const r = readiness()
@@ -99,19 +134,22 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
     },
 
     'GET /api/metrics': async ({ req }) => {
-      if (!isLocalRequest(req)) throw new HttpError(403, 'metrics are only available to local clients')
+      if (admin.configured) admin.require(req, 'metrics')
+      else if (!isLocalRequest(req)) throw new HttpError(403, 'metrics are only available to local clients')
       return { ...metrics.snapshot(), store: store.status ? store.status() : null, llm: llm.status ? llm.status().stats : null }
     },
 
     'GET /api/catalog': async () => catalogJson,
 
-    'POST /api/agent/solve': async ({ body }) => {
+    'POST /api/agent/solve': async ({ body, res }) => {
       const v = V.validateSolve(body)
-      const { message, studentId } = v
+      const { message } = v
+      const studentId = resolveStudent(v.studentId, res)
       const threadId = v.threadId || crypto.randomUUID() // server-generated, unguessable
-      const llmD = withDeadline(llm, deadline())
       return threads.run(threadId, async () => {
         const t0 = Date.now()
+        const usage = []
+        const llmD = metered('solve', usage, runBudget()) // v10: usage + budgets per run
         let r
         try {
           // v10: the same Solve agent the Supervisor uses (server/agents/registry.js → runSolve)
@@ -121,9 +159,10 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
           return [502, { error: `Agent failed: ${e.message}`, hint: llm.isMock ? undefined : 'Check the API keys in .env (run: npm run check-llm)' }]
         }
         const runId = crypto.randomUUID()
-        saveRun(runId, { kind: 'solve', threadId, startedAt: t0, ms: Date.now() - t0, status: r.status, algorithmId: r.recommendation?.algorithmId ?? null, path: r.path, trace: r.trace })
-        if (r.status === 'clarify') return { status: 'clarify', threadId, questions: r.questions, message: r.message, trace: r.trace, path: r.path, runId }
-        return { ...r, runId }
+        const usageSummary = summarizeUsage(usage, pricing)
+        saveRun(runId, { kind: 'solve', threadId, startedAt: t0, ms: Date.now() - t0, status: r.status, algorithmId: r.recommendation?.algorithmId ?? null, path: r.path, trace: r.trace, usage, usageSummary })
+        if (r.status === 'clarify') return { status: 'clarify', threadId, questions: r.questions, message: r.message, trace: r.trace, path: r.path, runId, usage: usageSummary }
+        return { ...r, runId, usage: usageSummary }
       })
     },
 
@@ -141,10 +180,19 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       return jsonSafe({ scoring, evidence, chosen: scoring.best, evidenceNote: evidence ? null : 'The new best algorithm cannot run on the current data (e.g. it needs different data); edit the data to see measurements.' })
     },
 
-    'POST /api/agent/analyze-code': async ({ body }) => {
-      const { question, code } = V.validateAnalyzeCode(body)
+    'POST /api/agent/analyze-code': async ({ body, res }) => {
+      const { question, code, studentId: rawId } = V.validateAnalyzeCode(body)
+      const studentId = resolveStudent(rawId, res)
       try {
-        return analyzeCSubmission({ question, code })
+        // v10: the Code Review agent (tool loop + verifier). Its response is analyzeCSubmission's report
+        // (same fields) plus agentReview, trace, runId and usage.
+        const t0 = Date.now()
+        const usage = []
+        const runId = crypto.randomUUID()
+        const { result } = await runAgent('code_review', { question, code }, { llm: withDeadline(llm, deadline()), baseLlm: llm, store, studentId, usage, runBudget: runBudget() })
+        const usageSummary = summarizeUsage(usage, pricing)
+        saveRun(runId, { kind: 'code_review', startedAt: t0, ms: Date.now() - t0, status: result.status, detected: result.agentReview?.detected?.id ?? null, recommended: result.agentReview?.recommendation?.best ?? null, toolSteps: result.agentReview?.toolSteps, trace: result.trace, usage, usageSummary })
+        return { ...result, runId, usage: usageSummary }
       } catch (e) {
         // analyzeCSubmission throws plain Errors only for invalid submissions (v8 behaviour: 400 + message)
         if (e instanceof Error && /required|too large/i.test(e.message)) return [400, { error: e.message }]
@@ -152,18 +200,74 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       }
     },
 
-    'POST /api/agent/tutor': async ({ body }) => {
+    'POST /api/agent/tutor': async ({ body, res }) => {
       const b = V.validateTutor(body)
-      const r = await runTutor({ llm: withDeadline(llm, deadline()), store, studentId: b.studentId, algoId: b.algoId, input: b.input, stepIndex: b.stepIndex, question: b.question, history: b.history })
-      return r.error ? [400, r] : r
+      const t0 = Date.now()
+      const usage = []
+      const r = await runTutor({ llm: metered('tutor', usage, runBudget()), store, studentId: resolveStudent(b.studentId, res), algoId: b.algoId, input: b.input, stepIndex: b.stepIndex, question: b.question, history: b.history })
+      if (r.error) return [400, r]
+      // v10: tutor runs are metered and persisted like the other agents (fields added, none removed)
+      const runId = crypto.randomUUID()
+      const usageSummary = summarizeUsage(usage, pricing)
+      saveRun(runId, { kind: 'tutor', startedAt: t0, ms: Date.now() - t0, status: 'answer', algorithmId: b.algoId, trace: r.trace, usage, usageSummary })
+      return { ...r, runId, usage: usageSummary }
+    },
+
+    // v10: persisted run traces (events, handoffs, usage, cost). Admin only.
+    'GET /api/runs': async ({ req, url }) => {
+      admin.require(req, 'run traces')
+      const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit')) || 50))
+      const runs = traces ? await traces.list(limit) : []
+      return { runs: runs.map((r) => ({ runId: r.runId, kind: r.kind, status: r.status, startedAt: r.startedAt, ms: r.ms, handoffs: (r.handoffs || []).map((h) => h.agent), usage: r.usageSummary?.total ?? null })) }
+    },
+    'GET /api/runs/:id': async ({ req, params }) => {
+      admin.require(req, 'run traces')
+      if (!/^[A-Za-z0-9-]{1,80}$/.test(params.id)) throw new HttpError(400, 'invalid run id')
+      const run = traces ? await traces.get(params.id) : null
+      if (!run) throw new HttpError(404, 'run not found')
+      return jsonSafe(run)
+    },
+
+    // ---------- v10 branch 4: Coach, Quiz and Teacher agents ----------
+    'POST /api/agent/coach': async ({ body, res }) => {
+      const v = V.validateCoach(body)
+      const studentId = resolveStudent(v.studentId, res)
+      return agentRun('coach', { goal: v.goal }, studentId, (r) => ({ items: r.plan?.items?.length, revision: r.plan?.revision }))
+    },
+    'GET /api/coach/plan/:id': async ({ params, res }) => {
+      const id = resolveStudent(V.validateProfileId(params.id), res)
+      const p = store.getProfile(id)
+      return { plan: p.plan || null, reviews: p.reviews || {}, due: dueReviews(p) }
+    },
+    'POST /api/agent/quiz': async ({ body, res }) => {
+      const v = V.validateQuiz(body)
+      if (v.algorithmId && !Object.hasOwn(ALGORITHMS, v.algorithmId)) throw new HttpError(400, 'unknown algorithmId')
+      const studentId = resolveStudent(v.studentId, res)
+      return agentRun('quiz', { algorithmId: v.algorithmId, count: v.count }, studentId, (r) => ({ questions: r.questions?.length, source: r.source }))
+    },
+    'POST /api/quiz/answer': async ({ body, res }) => {
+      const v = V.validateQuizAnswer(body)
+      const studentId = resolveStudent(v.studentId, res)
+      return answerQuiz(v, { store, studentId, quizzes: docs })
+    },
+    'POST /api/agent/teacher': async ({ req, body }) => {
+      admin.require(req, 'the teacher agent')
+      const v = V.validateTeacher(body)
+      return agentRun('teacher', { question: v.question }, 'anonymous', (r) => ({ source: r.source }))
+    },
+    'GET /api/teacher/overview': async ({ req }) => {
+      admin.require(req, 'teacher data')
+      const data = suppress(aggregate(store.listProfiles()))
+      return { ...data, weakest: weakest(data, 5) }
     },
 
     // v10: the agent registry (roles, tools, budgets, memory, verifier, offline path) for the UI and docs
     'GET /api/agents': async () => ({ agents: listAgents() }),
 
     // v10: the Supervisor agent as one JSON response (same run as the stream below)
-    'POST /api/agent/supervisor': async ({ body }) => {
+    'POST /api/agent/supervisor': async ({ body, res }) => {
       const v = V.validateSupervisor(body)
+      v.studentId = resolveStudent(v.studentId, res)
       const threadId = v.threadId || crypto.randomUUID()
       return threads.run(threadId, async () => {
         const run = await runSupervised(v, threadId, null)
@@ -175,6 +279,7 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
     // handoff, ask, trace, done (the final response) and error. The classic endpoints are unchanged.
     'POST /api/agent/stream': async ({ req, res, body }) => {
       const v = V.validateSupervisor(body)
+      v.studentId = resolveStudent(v.studentId, res) // before the stream starts (sets X-Student-Id)
       const threadId = v.threadId || crypto.randomUUID()
       res.writeHead(200, { ...BASE_HEADERS, 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no', connection: 'keep-alive' })
       let closed = false
@@ -197,18 +302,18 @@ export function buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg
       return undefined // response already streamed
     },
 
-    'GET /api/profile/:id': async ({ params }) => store.getProfile(V.validateProfileId(params.id)),
+    'GET /api/profile/:id': async ({ params, res }) => store.getProfile(resolveStudent(V.validateProfileId(params.id), res)),
 
-    'POST /api/profile/:id/studied': async ({ params, body }) => {
-      const id = V.validateProfileId(params.id)
+    'POST /api/profile/:id/studied': async ({ params, body, res }) => {
+      const id = resolveStudent(V.validateProfileId(params.id), res)
       const { algoId } = V.validateStudied(body)
       if (!Object.hasOwn(ALGORITHMS, algoId)) return [400, { error: 'unknown algoId' }]
       store.recordStudied(id, algoId)
       return store.getProfile(id)
     },
 
-    'POST /api/profile/:id/name': async ({ params, body }) => {
-      const id = V.validateProfileId(params.id)
+    'POST /api/profile/:id/name': async ({ params, body, res }) => {
+      const id = resolveStudent(V.validateProfileId(params.id), res)
       store.setName(id, V.validateName(body).name)
       return store.getProfile(id)
     },

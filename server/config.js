@@ -101,6 +101,16 @@ export function num(value, def, { min = -Infinity, max = Infinity, int = false }
 }
 const bool = (v, def) => (v === undefined || v === '' ? def : /^(1|true|yes|on)$/i.test(String(v).trim()))
 
+function parsePrices(raw) {
+  if (!raw) return {}
+  try {
+    const p = JSON.parse(raw)
+    return Object.fromEntries(Object.entries(p && typeof p === 'object' ? p : {}).filter(([, v]) => v && Number.isFinite(v.in) && Number.isFinite(v.out)))
+  } catch {
+    return {}
+  }
+}
+
 export function buildConfig(env = process.env) {
   return {
     port: num(env.PORT, 8787, { min: 0, max: 65535, int: true }),
@@ -123,6 +133,13 @@ export function buildConfig(env = process.env) {
     storage: ['auto', 'sqlite', 'json'].includes(String(env.STORAGE || '').trim().toLowerCase()) ? String(env.STORAGE).trim().toLowerCase() : 'auto',
     checkpointTtlMs: num(env.CHECKPOINT_TTL_MS, 24 * 60 * 60 * 1000, { min: 1000, int: true }),
     runTraceLimit: num(env.RUN_TRACE_LIMIT, 500, { min: 1, int: true }),
+    // v10 security: HMAC secret for signed student ids (generated into DATA_DIR/.id-secret if unset),
+    // and the admin token for metrics, run traces, provider details and the teacher API.
+    idSecret: String(env.ID_SECRET || '').trim(),
+    adminToken: String(env.ADMIN_TOKEN || '').trim(),
+    // v10 per-run budget (all agents of one request together) and optional prices for cost estimates
+    runTokenBudget: num(env.RUN_TOKEN_BUDGET, 200000, { min: 1000, int: true }),
+    llmPrices: parsePrices(env.LLM_PRICES),
     // Token buckets per client and route class. RATE_LIMIT_MAX / RATE_LIMIT_WINDOW_MS (v8 names) still set the agent class.
     rateLimit: {
       windowMs: num(env.RATE_LIMIT_WINDOW_MS, 5 * 60 * 1000, { min: 1000 }),
@@ -133,7 +150,7 @@ export function buildConfig(env = process.env) {
         write: { capacity: num(env.RATE_LIMIT_WRITE_MAX, 120, { min: 1 }), windowMs: num(env.RATE_LIMIT_WRITE_WINDOW_MS, 60 * 1000, { min: 1000 }) },
       },
     },
-    agent: { maxExecutorTurns: num(env.AGENT_MAX_TURNS, 12, { min: 1, max: 50, int: true }), maxRevisions: 2, maxClarifyRounds: 2, maxTutorTurns: 6 },
+    agent: { maxExecutorTurns: num(env.AGENT_MAX_TURNS, 12, { min: 1, max: 50, int: true }), maxRevisions: 2, maxClarifyRounds: 2, maxTutorTurns: 6, faithfulness: !/^(0|off|false|no)$/i.test(String(env.FAITHFULNESS_CRITIC ?? 'on').trim()) },
   }
 }
 

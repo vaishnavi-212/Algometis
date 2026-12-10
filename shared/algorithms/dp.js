@@ -230,3 +230,96 @@ def coin_change(coins, amount):                      #@start
     return { steps: R.steps, result: { answer: ok ? { count: dp[amount], coins: used } : { count: -1 }, compare: ok ? dp[amount] : -1, summary: ok ? `Minimum ${dp[amount]} coins (${used.join(' + ')}).` : 'Cannot make this amount.', stats: { checks }, metric: { label: 'Coins used', value: ok ? dp[amount] : Infinity } } }
   },
 }
+
+// ---------- Edit distance (Levenshtein, DP) ----------
+export const edit_distance = {
+  id: 'edit_distance',
+  code: sources(
+    `
+function editDistance(a, b) {                                   //@start
+  const dp = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0)); //@init
+  for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      if (a[i - 1] === b[j - 1]) {                              //@match
+        dp[i][j] = dp[i - 1][j - 1];
+      } else {
+        dp[i][j] = 1 + Math.min(dp[i - 1][j - 1], dp[i - 1][j], dp[i][j - 1]); //@edit
+      }
+    }
+  }
+  return dp[a.length][b.length];                                //@done
+}`,
+    `
+def edit_distance(a, b):                                 #@start
+    dp = [[0] * (len(b) + 1) for _ in range(len(a) + 1)] #@init
+    for i in range(len(a) + 1):
+        dp[i][0] = i
+    for j in range(len(b) + 1):
+        dp[0][j] = j
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            if a[i - 1] == b[j - 1]:                     #@match
+                dp[i][j] = dp[i - 1][j - 1]
+            else:
+                dp[i][j] = 1 + min(dp[i - 1][j - 1], dp[i - 1][j], dp[i][j - 1])  #@edit
+    return dp[len(a)][len(b)]                            #@done`
+  ),
+  run(input) {
+    const a = input.a
+    const b = input.b
+    const R = recorder()
+    const dp = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(null))
+    const rowHeaders = ['∅', ...a.split('')]
+    const colHeaders = ['∅', ...b.split('')]
+    const view = (hl = {}, caption) => ({ kind: 'table', caption: caption || 'dp[i][j] = fewest edits to turn a[0..i) into b[0..j)', rowHeaders, colHeaders, cells: dp.map((r) => r.map((x) => (x == null ? '' : String(x)))), highlight: hl })
+    R.add('start', `Edit distance from "${a}" to "${b}".`, 'Count the fewest single-character insertions, deletions and replacements. DP solves it for every pair of prefixes.', { a, b }, view())
+    for (let i = 0; i <= a.length; i++) dp[i][0] = i
+    for (let j = 0; j <= b.length; j++) dp[0][j] = j
+    R.add('init', 'Turning a prefix into an empty string takes one delete per character (first column); building a prefix from nothing takes one insert per character (first row).', 'Base cases.', {}, view())
+    let cells = 0
+    for (let i = 1; i <= a.length; i++) {
+      for (let j = 1; j <= b.length; j++) {
+        cells++
+        if (a[i - 1] === b[j - 1]) {
+          dp[i][j] = dp[i - 1][j - 1]
+          R.add('match', `'${a[i - 1]}' = '${b[j - 1]}': no edit needed, copy the diagonal → ${dp[i][j]}.`, 'Equal characters cost nothing; the answer is the one for both prefixes without them.', { i, j, 'a[i-1]': a[i - 1], 'b[j-1]': b[j - 1], cells }, view({ [`${i},${j}`]: 'current', [`${i - 1},${j - 1}`]: 'source' }))
+        } else {
+          const rep = dp[i - 1][j - 1]
+          const del = dp[i - 1][j]
+          const ins = dp[i][j - 1]
+          dp[i][j] = 1 + Math.min(rep, del, ins)
+          const op = rep <= del && rep <= ins ? 'replace' : del <= ins ? 'delete' : 'insert'
+          R.add('edit', `'${a[i - 1]}' ≠ '${b[j - 1]}': 1 + min(replace ${rep}, delete ${del}, insert ${ins}) → ${dp[i][j]} (${op}).`, 'Try all three edits on the last character and keep the cheapest.', { i, j, replace: rep, delete: del, insert: ins, cells }, view({ [`${i},${j}`]: 'current', [`${i - 1},${j - 1}`]: 'source', [`${i - 1},${j}`]: 'source', [`${i},${j - 1}`]: 'source' }))
+        }
+      }
+    }
+    // trace back one optimal edit script
+    let i = a.length
+    let j = b.length
+    const ops = []
+    const path = {}
+    while (i > 0 || j > 0) {
+      path[`${i},${j}`] = 'path'
+      if (i > 0 && j > 0 && a[i - 1] === b[j - 1] && dp[i][j] === dp[i - 1][j - 1]) {
+        i--
+        j--
+      } else if (i > 0 && j > 0 && dp[i][j] === dp[i - 1][j - 1] + 1) {
+        ops.unshift(`replace '${a[i - 1]}' with '${b[j - 1]}'`)
+        i--
+        j--
+      } else if (i > 0 && dp[i][j] === dp[i - 1][j] + 1) {
+        ops.unshift(`delete '${a[i - 1]}'`)
+        i--
+      } else {
+        ops.unshift(`insert '${b[j - 1]}'`)
+        j--
+      }
+    }
+    path['0,0'] = 'path'
+    const d = dp[a.length][b.length]
+    R.add('done', `Edit distance ${d}${ops.length ? `: ${ops.join(', ')}` : ' (the strings are equal)'}.`, `Filled ${cells} cells: O(m·n). Following the path back from the bottom-right corner gives one cheapest edit script.`, { distance: d, cells }, view(path, 'Trace back from the bottom-right corner'))
+    return { steps: R.steps, result: { answer: { distance: d, operations: ops }, compare: d, summary: `Edit distance: ${d} (${ops.length ? ops.join(', ') : 'no edits'}).`, stats: { cells }, metric: { label: 'Edits needed', value: d } } }
+  },
+}

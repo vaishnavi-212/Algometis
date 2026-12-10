@@ -872,3 +872,142 @@ def topo_sort(graph):                                #@start
     }
   },
 }
+
+// ---------- A* search ----------
+// Dijkstra plus a guess of the remaining distance (the heuristic h). The queue is ordered by
+// f = g + h, so nodes that look closer to the goal are expanded first. With a consistent
+// heuristic (never drops by more than the edge it crosses) the first time the goal leaves the
+// queue its cost is final, and usually far fewer nodes are expanded than by Dijkstra.
+export const astar = {
+  id: 'astar',
+  code: sources(
+    `
+import { MinHeap } from './heap.js';
+
+function aStar(graph, source, target, h) {           //@start
+  const g = {};                                      //@init
+  for (const v in graph) g[v] = Infinity;
+  g[source] = 0;
+  const pq = new MinHeap((a, b) => a[0] - b[0]);
+  pq.push([h[source] ?? 0, source]);
+  const done = new Set();
+  while (pq.size > 0) {
+    const [f, u] = pq.pop();                         //@pop
+    if (u === target) return g[u];                   //@goal
+    if (done.has(u)) continue;                       //@skip
+    done.add(u);                                     //@settle
+    for (const [v, w] of graph[u]) {
+      if (g[u] + w < g[v]) {                         //@check
+        g[v] = g[u] + w;                             //@relax
+        pq.push([g[v] + (h[v] ?? 0), v]);
+      }
+    }
+  }
+  return Infinity;                                   //@done
+}`,
+    `
+import heapq
+
+def a_star(graph, source, target, h):        #@start
+    g = {v: float('inf') for v in graph}     #@init
+    g[source] = 0
+    pq = [(h.get(source, 0), source)]
+    done = set()
+    while pq:
+        f, u = heapq.heappop(pq)             #@pop
+        if u == target:                      #@goal
+            return g[u]
+        if u in done:                        #@skip
+            continue
+        done.add(u)                          #@settle
+        for v, w in graph[u]:
+            if g[u] + w < g[v]:              #@check
+                g[v] = g[u] + w              #@relax
+                heapq.heappush(pq, (g[v] + h.get(v, 0), v))
+    return float('inf')                      #@done`
+  ),
+  run(input) {
+    const { nodes, edges, directed, source, target } = input
+    const h = Object.fromEntries(nodes.map((n) => [n, Number(input.heuristic?.[n] ?? 0)]))
+    const adj = adjacency(nodes, edges, directed)
+    const G = makeGraphView(input)
+    const R = recorder()
+    const U = unitOf(input)
+    const g = Object.fromEntries(nodes.map((n) => [n, Infinity]))
+    const prev = {}
+    const done = new Set()
+    const byF = (a, b) => a[0] - b[0] || a[1].localeCompare(b[1])
+    const pq = new MinHeap((a, b) => byF(a, b) || a[2] - b[2]) // [f, node, insertion seq]
+    let seq = 0
+    const stats = { pops: 0, expanded: 0, edgeChecks: 0, relaxations: 0 }
+    const badges = () => Object.fromEntries(nodes.map((n) => [n, `g ${fmt(g[n])} · h ${fmt(h[n])}`]))
+    const sync = () => {
+      G.setBadges(badges())
+      G.setAux([{ title: 'Priority queue by f = g + h (smallest first)', items: pq.toArray().sort(byF).map(([f, v]) => `${v}:${fmt(f)}`) }])
+      for (const k of Object.keys(G.es)) delete G.es[k]
+      for (const v in prev) G.es[prev[v].ei] = 'tree'
+    }
+    sync()
+    R.add('start', `Find the cheapest route from ${source} to ${target}, guided by a distance estimate.`, 'A* is Dijkstra with a compass: h(v) estimates the cost still to go, and the queue is ordered by f = g + h (cost so far + estimate).', { source, target }, G.snap())
+    g[source] = 0
+    pq.push([h[source], source, seq++])
+    G.ns[source] = 'frontier'
+    sync()
+    R.add('init', `g(${source}) = 0, every other g = ∞. Queue: ${source} with f = 0 + ${fmt(h[source])}.`, 'g is the best known cost from the start; h comes from the input (for example straight-line distance).', { source, 'h[source]': h[source] }, G.snap())
+    let found = false
+    while (pq.size) {
+      const [f, u] = pq.pop()
+      stats.pops++
+      sync()
+      R.add('pop', `Take the entry with the smallest f: ${u} at f = ${fmt(f)}.`, 'The node that looks closest to the goal (cost so far + estimate) goes first.', { u, f, pops: stats.pops }, G.snap({ nodeState: { ...G.ns, [u]: 'current' } }))
+      if (u === target) {
+        found = true
+        R.add('goal', `${target} reached with cost ${fmt(g[u])}${U}. Stop: no other route can be cheaper.`, 'With a consistent estimate, every entry still in the queue has f ≥ this cost, so the search can stop early.', { u, 'g[u]': g[u], expanded: stats.expanded }, G.snap({ nodeState: { ...G.ns, [u]: 'current' } }))
+        break
+      }
+      if (done.has(u)) {
+        R.add('skip', `${u} is already expanded; this was an outdated entry.`, 'Like Dijkstra, an improved node gets a new queue entry; old ones are skipped.', { u, f }, G.snap())
+        continue
+      }
+      done.add(u)
+      stats.expanded++
+      G.ns[u] = 'current'
+      sync()
+      R.add('settle', `Expand ${u}: g = ${fmt(g[u])}${U}, estimate to go ${fmt(h[u])}.`, 'Its cost is final because the estimate never overstates a single edge.', { u, 'g[u]': g[u], 'h[u]': h[u], expanded: stats.expanded }, G.snap())
+      for (const { v, w, ei } of adj[u]) {
+        stats.edgeChecks++
+        const cand = g[u] + w
+        const better = cand < g[v]
+        R.add('check', `Edge ${u} → ${v} (${fmt(w)}${U}): ${fmt(g[u])} + ${fmt(w)} = ${fmt(cand)} ${better ? '<' : '≥'} g(${v}) = ${fmt(g[v])}.`, better ? `A cheaper way to reach ${v}.` : `The known route to ${v} is already as good or better.`, { u, v, w, 'g+w': cand, 'g[v]': g[v], edgeChecks: stats.edgeChecks }, G.snap({ edgeState: { ...G.snap().edgeState, [ei]: 'considered' } }))
+        if (better) {
+          g[v] = cand
+          prev[v] = { u, ei }
+          pq.push([cand + h[v], v, seq++])
+          stats.relaxations++
+          if (!done.has(v)) G.ns[v] = 'frontier'
+          sync()
+          R.add('relax', `Update ${v}: g = ${fmt(cand)}, f = ${fmt(cand)} + ${fmt(h[v])} = ${fmt(cand + h[v])}.`, 'f decides when it leaves the queue; g is the real cost.', { v, 'g[v]': cand, 'f[v]': cand + h[v], relaxations: stats.relaxations }, G.snap())
+        }
+      }
+      G.ns[u] = 'settled'
+      sync()
+    }
+    const path = found ? pathTo(prev, source, target) : null
+    if (path) {
+      path.nodes.forEach((n) => (G.ns[n] = 'path'))
+      path.edges.forEach((e) => (G.es[e] = 'path'))
+    }
+    const cost = found ? g[target] : Infinity
+    R.add('done', path ? `Cheapest route: ${path.nodes.join(' → ')} = ${fmt(cost)}${U}. Expanded ${stats.expanded} of ${nodes.length} nodes.` : `${target} cannot be reached from ${source}.`, 'Worst case is the same as Dijkstra, O((V + E) log V); a good estimate makes it expand far fewer nodes.', { ...stats }, G.snap())
+    return {
+      steps: R.steps,
+      result: {
+        answer: { cost, path: path?.nodes || null, expanded: stats.expanded },
+        compare: cost,
+        summary: path ? `Cheapest route ${path.nodes.join(' → ')} costs ${fmt(cost)}${U} (${stats.expanded} nodes expanded).` : `${target} is unreachable from ${source}.`,
+        stats,
+        metric: { label: `Cost of route to ${target}`, value: cost },
+      },
+    }
+  },
+}
