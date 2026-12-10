@@ -17,7 +17,7 @@ export function createApp({ llm, store, storage, staticDir = path.join(ROOT, 'di
   llm ||= createLLM(cfg.llmChain, { ...cfg.llmRouter, log: (m) => logger.warn({ msg: m }) })
   // v10: profiles, graph checkpoints and run traces come from one storage backend (SQLite or JSON).
   // An explicitly given profile store (tests) gets in-memory checkpoints and traces.
-  storage ||= store ? memoryStorage({ profiles: store, checkpointTtlMs: cfg.checkpointTtlMs }) : createStorage({ kind: cfg.storage, dataDir: cfg.dataDir, profileLimit: cfg.profileLimit, checkpointTtlMs: cfg.checkpointTtlMs, maxRuns: cfg.runTraceLimit, log: logger.event })
+  storage ||= store ? memoryStorage({ profiles: store, checkpointTtlMs: cfg.checkpointTtlMs }) : createStorage({ kind: cfg.storage, dataDir: cfg.dataDir, profileLimit: cfg.profileLimit, checkpointTtlMs: cfg.checkpointTtlMs, maxRuns: cfg.runTraceLimit, log: logger.event, supabase: { url: cfg.supabaseUrl, key: cfg.supabaseKey }, profileCacheMs: cfg.profileCacheMs })
   store = storage.profiles
   const checkpointer = storage.checkpointer
   const solveGraph = buildSolveGraph({ checkpointer })
@@ -75,6 +75,13 @@ if (isMain) {
       }
     }
     logger.info({ msg: 'listening', address: addr.address, port: addr.port })
+    // v11: check the hosted database once at start-up and say clearly what is wrong
+    const st = server.app.storage
+    if (st?.check)
+      st.check().then(
+        () => config.logLevel !== 'silent' && console.log(`  Storage: Supabase database ${config.supabaseUrl} (tables found, key works)\n`),
+        (e) => console.error(`  Storage: the Supabase database is not ready: ${e.message}\n  Run docs/supabase-schema.sql in the Supabase SQL editor and check SUPABASE_URL / SUPABASE_SECRET_KEY.\n`),
+      )
   })
   let signals = 0
   const onSignal = async (sig) => {

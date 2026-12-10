@@ -12,6 +12,12 @@
 //
 // v10: an optional `backend` ({ load(), save(changedEntries) }) replaces the JSON file, so the same
 // store logic (debounce, max wait, retry, limits, status) runs on top of SQLite (server/storage/).
+//
+// v11: a `lazy` backend (the hosted database, server/storage/supabase.js) loads nothing at start.
+// ensure(id) fetches one student before a request uses them, so several server instances can share one
+// database: a profile is re-read when its cached copy is older than `freshMs`, unless this process has
+// unsaved changes for it (local changes win until they are written). At most `cacheMax` clean profiles
+// stay in memory; the profile limit does not apply (the database holds them).
 
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
@@ -56,11 +62,14 @@ export function reviveProfile(id, raw) {
 
 const blank = (id) => ({ id, name: null, createdAt: new Date().toISOString(), studied: {}, recommended: [], tutorQuestions: {} })
 
-export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000, retryMs = 1000, limit = Number(process.env.PROFILE_LIMIT) || 100000, now = () => Date.now(), log = () => {}, backend = null } = {}) {
+export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000, retryMs = 1000, limit = Number(process.env.PROFILE_LIMIT) || 100000, now = () => Date.now(), log = () => {}, backend = null, freshMs = 2000, cacheMax = 5000 } = {}) {
   const file = path.join(dataDir, 'profiles.json')
   const tmp = `${file}.tmp`
   const db = new Map()
   const dirty = new Set() // ids changed since the last save (used by a backend that saves rows)
+  const lazy = !!backend?.lazy
+  const fetchedAt = new Map() // v11 lazy backend: id → when it was last read from the database
+  const saving = new Set() // ids in the write that is in flight
   const status = { ok: true, lastError: null, lastSavedAt: null, lastFailedAt: null, quarantined: null, skipped: 0, writes: 0, failures: 0 }
 
   // ---------------------------------------------------------------- load
@@ -120,12 +129,17 @@ export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000
       const ids = [...dirty]
       dirty.clear()
       dirtySince = 0
+      for (const id of ids) saving.add(id)
       try {
         await backend.save(ids.map((id) => [id, db.get(id)]).filter(([, p]) => p))
+        for (const id of ids) fetchedAt.set(id, now())
       } catch (e) {
         for (const id of ids) dirty.add(id)
         throw e
+      } finally {
+        for (const id of ids) saving.delete(id)
       }
+      if (lazy) evict()
       return
     }
     const data = serialize()
@@ -191,7 +205,7 @@ export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000
     const id = key(studentId)
     let p = db.get(id)
     if (!p) {
-      if (db.size >= limit) throw new ProfileLimitError()
+      if (!lazy && db.size >= limit) throw new ProfileLimitError()
       p = blank(id)
       db.set(id, p)
     }
@@ -205,7 +219,39 @@ export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000
     return { ...structuredClone(p), struggles }
   }
 
+  /** Lazy backend: drop the oldest clean profiles beyond cacheMax (they are in the database). */
+  function evict() {
+    if (db.size <= cacheMax) return
+    for (const id of db.keys()) {
+      if (db.size <= cacheMax) break
+      if (dirty.has(id) || saving.has(id)) continue
+      db.delete(id)
+      fetchedAt.delete(id)
+    }
+  }
+
   return {
+    /**
+     * v11: make sure this process has the student's current profile before a request uses it.
+     * A no-op for the JSON and SQLite backends (everything is in memory). For the hosted database it
+     * reads the row when the cached copy is older than freshMs, unless there are unsaved local changes.
+     * Throws (503) when the database cannot be reached: answering from a blank profile could later
+     * overwrite the student's real data.
+     */
+    async ensure(studentId) {
+      if (!lazy) return
+      const id = key(studentId)
+      if (dirty.has(id) || saving.has(id)) return
+      const at = fetchedAt.get(id)
+      if (at !== undefined && now() - at < freshMs) return
+      const raw = await backend.fetch(id)
+      if (dirty.has(id) || saving.has(id)) return // changed while we were reading: local changes win
+      const p = raw ? reviveProfile(id, raw) : null
+      db.delete(id) // re-insert: the Map's order is the cache's recency order
+      if (p) db.set(id, p)
+      fetchedAt.set(id, now())
+      evict()
+    },
     /** Never creates a profile: unknown ids get a blank (unsaved) one. */
     getProfile(studentId) {
       const id = key(studentId)
@@ -241,15 +287,6 @@ export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000
       p.tutorQuestions[algoId] = (Object.hasOwn(p.tutorQuestions, algoId) ? p.tutorQuestions[algoId] : 0) + 1
       schedule()
     },
-    /** v10: read-only copies of stored profiles, for aggregate (anonymous) statistics only. */
-    listProfiles(limit = Infinity) {
-      const out = []
-      for (const p of db.values()) {
-        if (out.length >= limit) break
-        out.push(view(p))
-      }
-      return out
-    },
     /** v10: change a profile with a function (creates it if needed); used for plans, quiz history, flags. */
     update(studentId, fn) {
       const p = getOrCreate(studentId)
@@ -266,13 +303,9 @@ export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000
       if (!status.ok) throw new Error(status.lastError || 'save failed')
     },
     status() {
-      return { ...status, profiles: db.size, pending: !!dirtySince, limit, readOnly, backend: backend ? backend.kind || 'custom' : 'json' }
+      return { ...status, profiles: db.size, pending: !!dirtySince, limit: lazy ? null : limit, readOnly, backend: backend ? backend.kind || 'custom' : 'json', ...(lazy ? { cached: db.size, cacheMax } : {}) }
     },
     size: () => db.size,
-    /** Iterate all profiles (read-only copies), used by aggregate tools. */
-    *entries() {
-      for (const [id, p] of db) yield [id, view(p)]
-    },
     close() {
       clearTimeout(timer)
       clearTimeout(retryTimer)

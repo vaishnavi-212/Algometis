@@ -4,6 +4,8 @@
 //   STORAGE=auto   (default) SQLite via node:sqlite when this Node has it, otherwise JSON files
 //   STORAGE=sqlite SQLite, falling back to JSON (with a logged warning) if node:sqlite is missing
 //   STORAGE=json   the v9 JSON files: data/profiles.json, data/checkpoints/, data/runs/
+//   STORAGE=supabase  v11: hosted Postgres (Supabase free tier) over HTTPS, shared by every server
+//                  instance; needs SUPABASE_URL and SUPABASE_SERVICE_KEY (server/storage/supabase.js)
 //
 // Both backends expose the same interface and pass the same contract tests
 // (tests/v10-storage.test.mjs).
@@ -13,6 +15,7 @@ import { createProfileStore } from '../memory/store.js'
 import { createFileCollection } from './files.js'
 import { createCheckpointer, createTraceStore, createMemoryCollection } from './collections.js'
 import { openSqlite, loadSqlite } from './sqlite.js'
+import { openSupabase } from './supabase.js'
 
 export { loadSqlite }
 export const sqliteAvailable = () => !!loadSqlite()?.DatabaseSync
@@ -20,8 +23,11 @@ export const sqliteAvailable = () => !!loadSqlite()?.DatabaseSync
 /**
  * @returns {{ kind, profiles, checkpointer, traces, status(), flush(), close() }}
  */
-export function createStorage({ kind = 'auto', dataDir, profileLimit, checkpointTtlMs, maxRuns = 500, log = () => {}, now } = {}) {
+export function createStorage({ kind = 'auto', dataDir, profileLimit, checkpointTtlMs, maxRuns = 500, log = () => {}, now, supabase = null, profileCacheMs } = {}) {
   const want = String(kind || 'auto').toLowerCase()
+  // v11: the hosted database. Misconfiguration is an error, never a silent fallback to local files
+  // (a fallback would split students' data between two places).
+  if (want === 'supabase') return supabaseStorage({ ...supabase, profileLimit, checkpointTtlMs, maxRuns, log, now, profileCacheMs })
   if (want !== 'json' && want !== 'memory') {
     if (sqliteAvailable()) {
       try {
@@ -75,6 +81,16 @@ function jsonStorage({ dataDir, profileLimit, checkpointTtlMs, maxRuns, log, now
   // trace files are diagnostic data: atomic (temp + rename) but not fsynced, and written in batches
   const traces = createTraceStore(createFileCollection(path.join(dataDir, 'runs'), { max: maxRuns, sync: false }), { log, ...(now ? { now } : {}) })
   return wrap('json', profiles, checkpointer, traces, { status: () => ({ dir: dataDir }) })
+}
+
+function supabaseStorage({ url, key, fetchImpl, profileLimit, checkpointTtlMs, maxRuns, log, now, profileCacheMs }) {
+  const db = openSupabase({ url, key, fetchImpl, log })
+  const profiles = createProfileStore('', { limit: profileLimit, log, backend: db.profileBackend, ...(profileCacheMs !== undefined ? { freshMs: profileCacheMs } : {}), ...(now ? { now } : {}) })
+  const checkpointer = createCheckpointer(db.collection('checkpoints', { max: 20000 }), { ttlMs: checkpointTtlMs, ...(now ? { now } : {}) })
+  const traces = createTraceStore(db.collection('runs', { max: maxRuns }), { log, ...(now ? { now } : {}) })
+  const out = wrap('supabase', profiles, checkpointer, traces, { status: () => ({ url: db.url, ...db.stats() }) })
+  out.check = db.check
+  return out
 }
 
 /** Checkpoints and traces in memory; profiles from a given store (used by tests and createApp({ store })). */

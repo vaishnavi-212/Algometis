@@ -129,12 +129,16 @@ export function buildConfig(env = process.env) {
       offlineFallback: env.LLM_OFFLINE_FALLBACK !== 'off',
     },
     dataDir: path.resolve(ROOT, env.DATA_DIR || 'data'),
-    // v10 durable storage: auto | sqlite | json (see server/storage/index.js)
-    storage: ['auto', 'sqlite', 'json'].includes(String(env.STORAGE || '').trim().toLowerCase()) ? String(env.STORAGE).trim().toLowerCase() : 'auto',
+    // v10 durable storage: auto | sqlite | json; v11: supabase (hosted Postgres, see server/storage/index.js)
+    storage: ['auto', 'sqlite', 'json', 'supabase'].includes(String(env.STORAGE || '').trim().toLowerCase()) ? String(env.STORAGE).trim().toLowerCase() : 'auto',
+    supabaseUrl: String(env.SUPABASE_URL || '').trim(),
+    // a secret key (sb_secret_…); SUPABASE_SERVICE_KEY is the legacy service_role name
+    supabaseKey: String(env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_KEY || '').trim(),
+    profileCacheMs: num(env.PROFILE_CACHE_MS, 2000, { min: 0, int: true }),
     checkpointTtlMs: num(env.CHECKPOINT_TTL_MS, 24 * 60 * 60 * 1000, { min: 1000, int: true }),
     runTraceLimit: num(env.RUN_TRACE_LIMIT, 500, { min: 1, int: true }),
     // v10 security: HMAC secret for signed student ids (generated into DATA_DIR/.id-secret if unset),
-    // and the admin token for metrics, run traces, provider details and the teacher API.
+    // and the admin token for metrics, run traces and provider details.
     idSecret: String(env.ID_SECRET || '').trim(),
     adminToken: String(env.ADMIN_TOKEN || '').trim(),
     // v10 per-run budget (all agents of one request together) and optional prices for cost estimates
