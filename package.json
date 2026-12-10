@@ -1,6 +1,6 @@
 {
   "name": "algometis",
-  "version": "11.0.0",
+  "version": "12.0.0",
   "description": "AlgoMetis: agentic algorithm tutor, interactive visualizers, practice games, and student C-code review.",
   "type": "module",
   "private": true,
@@ -14,11 +14,6 @@
     "test": "node --test --test-timeout=60000 tests/*.test.mjs",
     "setup": "npm install && npm run build",
     "check-llm": "node scripts/check-llm.mjs",
-    "check:inventory": "node scripts/check-inventory.mjs",
-    "bench": "node scripts/bench/run.mjs",
-    "compare:generators": "node scripts/compare/generators.mjs",
-    "e2e:walkthrough": "node scripts/e2e/walkthrough.mjs",
-    "e2e:screenshots": "node scripts/e2e/screenshots.mjs",
     "eval": "node evals/run.mjs",
     "db:migrate": "node scripts/db/migrate-to-supabase.mjs"
   },

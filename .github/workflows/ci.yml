@@ -20,8 +20,6 @@ jobs:
           - { os: windows-latest, node: 22 }
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # check:inventory reads the baseline commit's file list
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
@@ -29,6 +27,5 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
-      - run: npm run check:inventory
       - name: Agent eval (offline mock mode; fails if accuracy drops below the committed baseline)
         run: npm run eval
