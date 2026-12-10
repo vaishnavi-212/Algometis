@@ -1,0 +1,118 @@
+// Request validation per endpoint. Each validator takes the parsed JSON body and returns a clean
+// object, or throws HttpError(400). One error format everywhere: { error, requestId }.
+
+import { badRequest } from './errors.js'
+import { FAMILIES } from '../../shared/scoring.js'
+import { isValidId } from '../memory/store.js'
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+export function requireObject(body) {
+  if (!isObj(body)) throw badRequest('JSON body must be an object')
+  return body
+}
+
+/** Optional string: undefined/null → def; non-string → 400; longer than max → truncated. */
+function optString(body, key, max, def = '') {
+  const v = body[key]
+  if (v === undefined || v === null) return def
+  if (typeof v !== 'string') throw badRequest(`${key} must be a string`)
+  return v.slice(0, max)
+}
+
+export function studentIdOf(body) {
+  const v = body.studentId
+  if (v === undefined || v === null || v === '') return 'anonymous'
+  if (typeof v !== 'string' || !isValidId(v)) throw badRequest('studentId must match [A-Za-z0-9_-]{1,64}')
+  return v
+}
+
+export const THREAD_RE = /^[A-Za-z0-9_.:-]{1,80}$/
+
+export function validateSolve(body) {
+  requireObject(body)
+  const message = optString(body, 'message', 2000).trim()
+  if (!message) throw badRequest('message is required')
+  let threadId = null
+  if (body.threadId !== undefined && body.threadId !== null && body.threadId !== '') {
+    if (typeof body.threadId !== 'string' || !THREAD_RE.test(body.threadId)) throw badRequest('threadId must match [A-Za-z0-9_.:-]{1,80}')
+    threadId = body.threadId
+  }
+  return { message, threadId, studentId: studentIdOf(body) }
+}
+
+/** Keep only the family's known constraint keys, with the right types. */
+export function filterConstraints(family, constraints) {
+  if (constraints === undefined || constraints === null) return {}
+  if (!isObj(constraints)) throw badRequest('constraints must be an object')
+  const out = {}
+  for (const f of FAMILIES[family].fields) {
+    const v = constraints[f.key]
+    if (v === undefined || v === null) continue
+    if (f.type === 'bool') {
+      if (typeof v !== 'boolean') throw badRequest(`constraints.${f.key} must be a boolean`)
+      out[f.key] = v
+    } else {
+      if (typeof v !== 'number' || !Number.isFinite(v)) throw badRequest(`constraints.${f.key} must be a finite number`)
+      out[f.key] = v
+    }
+  }
+  return out
+}
+
+export function validateRescore(body) {
+  requireObject(body)
+  const family = typeof body.problemType === 'string' ? body.problemType.slice(0, 40) : ''
+  if (!Object.hasOwn(FAMILIES, family)) throw badRequest('unknown problemType')
+  if (body.input !== undefined && body.input !== null && !isObj(body.input)) throw badRequest('input must be an object')
+  return { problemType: family, constraints: filterConstraints(family, body.constraints), input: body.input ?? null, whatIf: !!body.whatIf }
+}
+
+// Limits are the same as v8: question ≤ 12,000 characters and code ≤ 50,000, truncated rather than refused.
+export function validateAnalyzeCode(body) {
+  requireObject(body)
+  const question = optString(body, 'question', 12000).trim()
+  const code = optString(body, 'code', 50000).trim()
+  if (!question || !code) throw badRequest('Both assignment question and C code are required.')
+  return { question, code, studentId: studentIdOf(body) }
+}
+
+export function validateTutor(body) {
+  requireObject(body)
+  const algoId = optString(body, 'algoId', 40)
+  if (body.input !== undefined && body.input !== null && !isObj(body.input)) throw badRequest('input must be an object')
+  let stepIndex = 0
+  if (body.stepIndex !== undefined && body.stepIndex !== null) {
+    if (typeof body.stepIndex !== 'number' || !Number.isFinite(body.stepIndex)) throw badRequest('stepIndex must be a number')
+    stepIndex = Math.floor(body.stepIndex)
+  }
+  let history = []
+  if (body.history !== undefined && body.history !== null) {
+    if (!Array.isArray(body.history)) throw badRequest('history must be an array')
+    if (body.history.length > 50) throw badRequest('history may have at most 50 items')
+    history = body.history.map((h, i) => {
+      if (!isObj(h)) throw badRequest(`history[${i}] must be an object with role and text`)
+      if (typeof h.role !== 'string' || typeof h.text !== 'string') throw badRequest(`history[${i}].role and .text must be strings`)
+      return { role: h.role.slice(0, 20), text: h.text.slice(0, 2000) }
+    })
+  }
+  return { algoId, input: body.input, stepIndex, question: optString(body, 'question', 1000), history, studentId: studentIdOf(body) }
+}
+
+export function validateProfileId(id) {
+  if (!isValidId(id)) throw badRequest('invalid student id')
+  return id
+}
+
+export function validateStudied(body) {
+  requireObject(body)
+  if (typeof body.algoId !== 'string') throw badRequest('unknown algoId')
+  return { algoId: body.algoId.slice(0, 40) }
+}
+
+export function validateName(body) {
+  requireObject(body)
+  const v = body.name
+  if (v !== undefined && v !== null && typeof v !== 'string') throw badRequest('name must be a string')
+  return { name: typeof v === 'string' ? v : null }
+}

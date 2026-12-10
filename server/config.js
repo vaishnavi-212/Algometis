@@ -5,19 +5,35 @@ import { fileURLToPath } from 'node:url'
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 // Minimal .env loader (no dependency). Existing environment variables win.
+// Handles CRLF line endings, an optional "export " prefix, single/double quotes and inline
+// "# comments" (a # that follows whitespace, outside quotes).
+export function parseDotEnv(text) {
+  const out = {}
+  for (const raw of String(text).replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line || line.startsWith('#')) continue
+    const body = line.startsWith('export ') ? line.slice(7).trim() : line
+    const eq = body.indexOf('=')
+    if (eq <= 0) continue
+    const key = body.slice(0, eq).trim()
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue
+    let val = body.slice(eq + 1).trim()
+    const q = val[0]
+    if ((q === '"' || q === "'") && val.indexOf(q, 1) > 0) {
+      val = val.slice(1, val.indexOf(q, 1))
+      if (q === '"') val = val.replace(/\\n/g, '\n')
+    } else {
+      const hash = val.search(/\s#/)
+      if (hash >= 0) val = val.slice(0, hash).trim()
+    }
+    out[key] = val
+  }
+  return out
+}
 function loadDotEnv() {
   const file = path.join(ROOT, '.env')
   if (!fs.existsSync(file)) return
-  for (const raw of fs.readFileSync(file, 'utf8').split('\n')) {
-    const line = raw.trim()
-    if (!line || line.startsWith('#')) continue
-    const eq = line.indexOf('=')
-    if (eq < 0) continue
-    const key = line.slice(0, eq).trim()
-    let val = line.slice(eq + 1).trim()
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1)
-    if (process.env[key] === undefined) process.env[key] = val
-  }
+  for (const [key, val] of Object.entries(parseDotEnv(fs.readFileSync(file, 'utf8')))) if (process.env[key] === undefined) process.env[key] = val
 }
 loadDotEnv()
 
@@ -52,7 +68,7 @@ const list = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boole
 export function buildChain(env = process.env) {
   const entries = []
   const add = (name, p, key, model, extra = {}) =>
-    entries.push({ id: `${name}:${model}${key ? `:${key.slice(-4)}` : ''}`, name, kind: p.kind, label: p.label, baseURL: extra.baseURL || p.baseURL, model, apiKey: key || '', rpm: Number(env[`${name.toUpperCase()}_RPM`]) || p.rpm || 30, keyHint: key ? `…${key.slice(-4)}` : 'no key' })
+    entries.push({ id: `${name}:${model}${key ? `:${key.slice(-4)}` : ''}`, name, kind: p.kind, label: p.label, baseURL: extra.baseURL || p.baseURL, model, apiKey: key || '', rpm: num(env[`${name.toUpperCase()}_RPM`], p.rpm || 30, { min: 1 }), keyHint: key ? `…${key.slice(-4)}` : 'no key' })
 
   // legacy single-provider settings
   const legacy = (env.LLM_PROVIDER || '').toLowerCase().trim()
@@ -76,15 +92,45 @@ export function buildChain(env = process.env) {
   return entries
 }
 
-export const config = {
-  port: Number(process.env.PORT || 8787),
-  llmChain: buildChain(),
-  llmRouter: {
-    timeoutMs: Number(process.env.LLM_TIMEOUT_MS || 30000),
-    maxWaitMs: Number(process.env.LLM_MAX_WAIT_MS || 8000),
-    offlineFallback: process.env.LLM_OFFLINE_FALLBACK !== 'off',
-  },
-  dataDir: path.resolve(ROOT, process.env.DATA_DIR || 'data'),
-  rateLimit: { windowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 5 * 60 * 1000), max: Number(process.env.RATE_LIMIT_MAX || 40) },
-  agent: { maxExecutorTurns: Number(process.env.AGENT_MAX_TURNS || 12), maxRevisions: 2, maxClarifyRounds: 2, maxTutorTurns: 6 },
+/** Read a numeric setting; anything that is not a finite number (or is out of range) uses the default. Never NaN. */
+export function num(value, def, { min = -Infinity, max = Infinity, int = false } = {}) {
+  if (value === undefined || value === null || String(value).trim() === '') return def
+  const n = Number(String(value).trim())
+  if (!Number.isFinite(n) || n < min || n > max) return def
+  return int ? Math.floor(n) : n
 }
+const bool = (v, def) => (v === undefined || v === '' ? def : /^(1|true|yes|on)$/i.test(String(v).trim()))
+
+export function buildConfig(env = process.env) {
+  return {
+    port: num(env.PORT, 8787, { min: 0, max: 65535, int: true }),
+    host: String(env.HOST || '127.0.0.1').trim(),
+    allowedHosts: list(env.ALLOWED_HOSTS).map((h) => h.toLowerCase()),
+    trustProxy: bool(env.TRUST_PROXY, false),
+    logLevel: String(env.LOG_LEVEL || 'info').trim().toLowerCase(),
+    bodyLimit: num(env.BODY_LIMIT_BYTES, 256 * 1024, { min: 1024, int: true }),
+    agentDeadlineMs: num(env.AGENT_DEADLINE_MS, 90000, { min: 1000, int: true }),
+    shutdownTimeoutMs: num(env.SHUTDOWN_TIMEOUT_MS, 10000, { min: 0, int: true }),
+    profileLimit: num(env.PROFILE_LIMIT, 100000, { min: 1, int: true }),
+    llmChain: buildChain(env),
+    llmRouter: {
+      timeoutMs: num(env.LLM_TIMEOUT_MS, 30000, { min: 1 }),
+      maxWaitMs: num(env.LLM_MAX_WAIT_MS, 8000, { min: 0 }),
+      offlineFallback: env.LLM_OFFLINE_FALLBACK !== 'off',
+    },
+    dataDir: path.resolve(ROOT, env.DATA_DIR || 'data'),
+    // Token buckets per client and route class. RATE_LIMIT_MAX / RATE_LIMIT_WINDOW_MS (v8 names) still set the agent class.
+    rateLimit: {
+      windowMs: num(env.RATE_LIMIT_WINDOW_MS, 5 * 60 * 1000, { min: 1000 }),
+      max: num(env.RATE_LIMIT_MAX, 40, { min: 1 }),
+      classes: {
+        agent: { capacity: num(env.RATE_LIMIT_MAX, 40, { min: 1 }), windowMs: num(env.RATE_LIMIT_WINDOW_MS, 5 * 60 * 1000, { min: 1000 }) },
+        rescore: { capacity: num(env.RATE_LIMIT_RESCORE_MAX, 300, { min: 1 }), windowMs: num(env.RATE_LIMIT_RESCORE_WINDOW_MS, 60 * 1000, { min: 1000 }) },
+        write: { capacity: num(env.RATE_LIMIT_WRITE_MAX, 120, { min: 1 }), windowMs: num(env.RATE_LIMIT_WRITE_WINDOW_MS, 60 * 1000, { min: 1000 }) },
+      },
+    },
+    agent: { maxExecutorTurns: num(env.AGENT_MAX_TURNS, 12, { min: 1, max: 50, int: true }), maxRevisions: 2, maxClarifyRounds: 2, maxTutorTurns: 6 },
+  }
+}
+
+export const config = buildConfig()

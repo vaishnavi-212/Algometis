@@ -1,0 +1,117 @@
+{
+  "date": "2026-12-09T11:03:50.348Z",
+  "node": "v22.23.5",
+  "cpus": 4,
+  "cpuModel": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "concurrency": 20,
+  "seconds": 6,
+  "mode": "offline mock (no API keys), rate limits raised",
+  "commit": "b111fb04fd2fcb4229b32340b1bb5717b3223b04",
+  "http": {
+    "GET /api/health": {
+      "requests": 162601,
+      "rps": 27100,
+      "p50": 0.68,
+      "p95": 1.43,
+      "p99": 2.22,
+      "statuses": {
+        "200": 162601
+      }
+    },
+    "GET /api/catalog": {
+      "requests": 47619,
+      "rps": 7933,
+      "p50": 2.27,
+      "p95": 4.26,
+      "p99": 6.18,
+      "statuses": {
+        "200": 47619
+      }
+    },
+    "GET /": {
+      "requests": 48921,
+      "rps": 8152,
+      "p50": 2.41,
+      "p95": 3.44,
+      "p99": 4.74,
+      "statuses": {
+        "200": 48921
+      }
+    },
+    "GET /app.js": {
+      "requests": 13143,
+      "rps": 2189,
+      "p50": 8.84,
+      "p95": 13.96,
+      "p99": 19.03,
+      "statuses": {
+        "200": 13143
+      }
+    },
+    "GET /app.js (br)": {
+      "requests": 14214,
+      "rps": 2367,
+      "p50": 8,
+      "p95": 12.17,
+      "p99": 23.67,
+      "statuses": {
+        "200": 14214
+      }
+    },
+    "POST /api/rescore": {
+      "requests": 2507,
+      "rps": 415,
+      "p50": 42.75,
+      "p95": 73.97,
+      "p99": 107.46,
+      "statuses": {
+        "200": 2507
+      }
+    },
+    "POST /api/agent/solve": {
+      "requests": 1577,
+      "rps": 260,
+      "p50": 69.39,
+      "p95": 120.1,
+      "p99": 166.21,
+      "statuses": {
+        "200": 1577
+      }
+    },
+    "POST /api/agent/tutor": {
+      "requests": 14248,
+      "rps": 2372,
+      "p50": 7.41,
+      "p95": 14.23,
+      "p99": 19.28,
+      "statuses": {
+        "200": 14248
+      }
+    },
+    "POST /api/agent/analyze-code": {
+      "requests": 66884,
+      "rps": 11144,
+      "p50": 1.43,
+      "p95": 3.36,
+      "p99": 4.76,
+      "statuses": {
+        "200": 66884
+      }
+    }
+  },
+  "micro": {
+    "buildEvidence:search": 0.089,
+    "buildEvidence:sort": 1.036,
+    "buildEvidence:traversal": 0.817,
+    "buildEvidence:shortest_path": 1.971,
+    "buildEvidence:mst": 0.729,
+    "buildEvidence:ordering": 0.251,
+    "buildEvidence:knapsack": 0.527,
+    "buildEvidence:scheduling": 0.102,
+    "buildEvidence:sequence_similarity": 0.461,
+    "buildEvidence:coin_change": 0.182,
+    "profileSave20k_ms": 33.5,
+    "profileFileBytes20k": 8046672,
+    "profileSave20k_syncBlock_ms": 34.99
+  }
+}

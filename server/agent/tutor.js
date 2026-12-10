@@ -74,7 +74,11 @@ export async function runTutor({ llm, store, studentId, algoId, input, stepIndex
     purpose: 'tutor',
     hint: () => ({ question, stepIndex: idx, inputKind: A.inputKind, input }),
   })
-  store.recordTutorQuestion(studentId, algoId)
+  try {
+    store.recordTutorQuestion(studentId, algoId)
+  } catch {
+    /* memory is best-effort (e.g. PROFILE_LIMIT reached) */
+  }
   const answer = loop.finalText || 'I looked at the steps but could not finish an answer. Try asking about a specific step.'
   return { answer, actions, trace: [...loop.trace, T.memory('tutor', 'Logged question in your profile', { algoId })] }
 }

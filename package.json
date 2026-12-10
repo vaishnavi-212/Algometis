@@ -13,7 +13,8 @@
     "dev": "node scripts/dev.mjs",
     "test": "node --test tests/*.test.mjs",
     "setup": "npm install && npm run build",
-    "check-llm": "node scripts/check-llm.mjs"
+    "check-llm": "node scripts/check-llm.mjs",
+    "check:inventory": "node scripts/check-inventory.mjs"
   },
   "dependencies": {
     "react": "19.2.8",
