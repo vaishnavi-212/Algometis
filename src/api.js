@@ -46,6 +46,11 @@ export function setPreferredCodeLang(language) {
   }
 }
 
+// Where the API lives. Empty when the server also serves this page; set at build time (API_URL)
+// when the frontend is hosted separately, e.g. on Vercel with the API on Render.
+/* global __API_BASE__ */
+export const API_BASE = typeof __API_BASE__ === 'string' ? __API_BASE__ : ''
+
 let memId = null
 export const studentId = () => (memId ||= getStudentId())
 
@@ -60,7 +65,7 @@ function keepSignedId(res) {
 
 async function request(method, url, body, extraHeaders) {
   const headers = { ...(body ? { 'content-type': 'application/json' } : {}), ...(extraHeaders || {}) }
-  const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined })
+  const res = await fetch(API_BASE + url, { method, headers, body: body ? JSON.stringify(body) : undefined })
   keepSignedId(res)
   let json
   try {
@@ -81,7 +86,7 @@ async function request(method, url, body, extraHeaders) {
  * Calls onEvent for every event and resolves with the final response of the `done` event.
  */
 export async function streamAgent(body, onEvent, { signal } = {}) {
-  const res = await fetch('/api/agent/stream', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream' }, body: JSON.stringify(body), signal })
+  const res = await fetch(`${API_BASE}/api/agent/stream`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'text/event-stream' }, body: JSON.stringify(body), signal })
   keepSignedId(res)
   if (!res.ok || !res.body || !/event-stream/.test(res.headers.get('content-type') || '')) {
     let msg = `HTTP ${res.status}`
@@ -154,7 +159,7 @@ export const api = {
   removeEvent: (eventId) => request('POST', `/api/coach/events/${studentId()}`, { action: 'remove', eventId, today: localToday() }),
   reviewAction: (algorithmId, action) => request('POST', `/api/coach/reviews/${studentId()}`, { algorithmId, action, today: localToday() }),
   sessionDone: (sessionId, done) => request('POST', `/api/coach/sessions/${studentId()}`, { sessionId, done, today: localToday() }),
-  icsUrl: () => `/api/coach/ics/${studentId()}?today=${localToday()}`,
+  icsUrl: () => `${API_BASE}/api/coach/ics/${studentId()}?today=${localToday()}`,
   askCoach: (message, threadId) => request('POST', '/api/agent/supervisor', { message, threadId: threadId || undefined, studentId: studentId(), today: localToday(), context: { page: 'coach' } }),
   coachPlan: () => request('GET', `/api/coach/plan/${studentId()}`),
   quiz: (algorithmId, count) => request('POST', '/api/agent/quiz', { algorithmId: algorithmId || undefined, count, studentId: studentId() }),

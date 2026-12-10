@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { api } from './api.js'
+import { api, API_BASE } from './api.js'
 import { initialLook, applyLook } from './theme.js'
 import { Navbar, Footer } from './components/Navbar.jsx'
 import { HomePage, ExplorePage } from './pages/HomePage.jsx'
@@ -29,6 +29,13 @@ export function App() {
   const route = useHashRoute()
   const [look, setLook] = useState(initialLook)
   const [health, setHealth] = useState(null)
+  // Free hosting puts the API to sleep when idle; say so while the first request wakes it up.
+  const [waking, setWaking] = useState(false)
+  useEffect(() => {
+    if (!API_BASE || health) return setWaking(false)
+    const t = setTimeout(() => setWaking(true), 2500)
+    return () => clearTimeout(t)
+  }, [health])
   const [solveStore, setSolveStore] = useState({ threadId: null, messages: [], result: null, awaiting: false })
 
   useEffect(() => {
@@ -70,6 +77,11 @@ export function App() {
     <>
       <Navbar page={nav} look={look} onLook={setLook} health={health} />
       <main>
+        {waking && (
+          <div className="banner info" role="status" style={{ margin: 'var(--s3) auto', maxWidth: 1100 }}>
+            Starting the server… free hosting sleeps when idle, so the first load can take up to a minute.
+          </div>
+        )}
         <ErrorBoundary level="page" name="page" resetKey={route.join('/')}>
           {content}
         </ErrorBoundary>

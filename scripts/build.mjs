@@ -1,16 +1,43 @@
 // Bundles the React frontend into dist/ with esbuild.  Usage: node scripts/build.mjs [--watch]
+// API_URL=https://your-api.onrender.com builds a frontend that calls an API on another origin (Vercel + Render).
 import * as esbuild from 'esbuild'
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
+import { inlineScriptHashes, cspFor } from '../server/http/security.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const dist = path.join(root, 'dist')
 const watch = process.argv.includes('--watch')
 
+export function apiOrigin(value) {
+  const v = String(value || '').trim()
+  if (!v) return ''
+  let u
+  try {
+    u = new URL(v)
+  } catch {
+    throw new Error(`API_URL is not a valid URL: ${v}`)
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error('API_URL must start with https://')
+  return u.origin
+}
+
+/** index.html for a separately hosted frontend: the CSP goes in a meta tag, since the API server does not serve the page. */
+export function pageWithCsp(html, api) {
+  if (!api) return html
+  const csp = cspFor(inlineScriptHashes(html), { connectSrc: [api], frameAncestors: false })
+  return html.replace('<meta charset="utf-8" />', `<meta charset="utf-8" />\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`)
+}
+
+const api = apiOrigin(process.env.API_URL)
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await build()
+
+async function build() {
 fs.mkdirSync(dist, { recursive: true })
-fs.copyFileSync(path.join(root, 'public/index.html'), path.join(dist, 'index.html'))
+fs.writeFileSync(path.join(dist, 'index.html'), pageWithCsp(fs.readFileSync(path.join(root, 'public/index.html'), 'utf8'), api))
+if (api) console.log(`  API_URL: ${api}`)
 
 const options = {
   entryPoints: { app: path.join(root, 'src/main.jsx') },
@@ -22,7 +49,7 @@ const options = {
   minify: !watch,
   sourcemap: watch,
   target: ['es2022'],
-  define: { 'process.env.NODE_ENV': JSON.stringify(watch ? 'development' : 'production') },
+  define: { 'process.env.NODE_ENV': JSON.stringify(watch ? 'development' : 'production'), __API_BASE__: JSON.stringify(api) },
   logLevel: 'info',
 }
 
@@ -55,4 +82,5 @@ if (watch) {
   const size = (f) => `${(fs.statSync(path.join(dist, f)).size / 1024).toFixed(1)}kb`
   console.log(`  dist/app.css  ${size('app.css')} (minified; source ${(Buffer.byteLength(css) / 1024).toFixed(1)}kb)`)
   console.log(`  precompressed: app.js.br ${size('app.js.br')}, app.js.gz ${size('app.js.gz')}, app.css.br ${size('app.css.br')}, index.html.br ${size('index.html.br')}`)
+}
 }
