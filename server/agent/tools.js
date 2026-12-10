@@ -154,7 +154,7 @@ export function executorHandlers(sink, { story = '' } = {}) {
     run_algorithm(args) {
       const { input, error } = readInput(args)
       if (error) return { error }
-      return summarizeRun(runAlgorithm(args.algorithmId, input))
+      return summarizeRun(runAlgorithm(args.algorithmId, input, { count: true }))
     },
     compare_algorithms(args) {
       const { input, error } = readInput(args)

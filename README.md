@@ -193,6 +193,7 @@ Provider routing supports configurable selection, failover and offline rule-base
 algometis/
 ├── server/
 │   ├── agent/          # Agent orchestration and tools
+│   ├── http/           # HTTP layer: routing, validation, security, rate limits, static files (v9)
 │   ├── llm/            # Provider adapters and routing
 │   ├── memory/         # Student memory
 │   └── index.js        # Backend server
@@ -213,6 +214,10 @@ algometis/
 │
 ├── tests/              # Automated test suites
 ├── scripts/            # Build and development scripts
+│   ├── bench/          # Load + micro benchmarks (v9)
+│   ├── compare/        # Generator comparison against a baseline checkout (v9)
+│   ├── e2e/            # Browser walkthrough and screenshot comparison (v9, Playwright as a tool)
+│   └── check-inventory.mjs  # "Improve, never remove" check (v9)
 ├── docs/               # Screenshots and documentation
 ├── .env.example
 └── package.json
@@ -235,8 +240,8 @@ git clone https://github.com/YOUR_USERNAME/algometis.git
 # Navigate into project
 cd algometis
 
-# Install dependencies
-npm install
+# Install dependencies (exact versions from package-lock.json)
+npm ci
 
 # Configure environment
 cp .env.example .env
@@ -249,6 +254,9 @@ npm start
 ```
 
 Open the local URL displayed in the terminal (default: `http://localhost:8787`).
+
+The server listens on `127.0.0.1` by default. To open it to other devices on your network, start it with
+`HOST=0.0.0.0 npm start` (and optionally `ALLOWED_HOSTS=your-machine.local`).
 
 ### Development
 
@@ -283,6 +291,29 @@ Never commit API keys or your `.env` file.
 - **Modularity:** Independent algorithm, agent, visualization and provider layers.
 - **Reproducibility:** Algorithm execution produces structured, deterministic states.
 - **Resilience:** Multiple AI providers with configurable fallback.
+
+## Version 9: Engineering hardening
+
+Version 9 keeps every v8 page, route, endpoint and test and hardens what is underneath them.
+Details: [`ENGINEERING_REPORT.md`](ENGINEERING_REPORT.md), [`TEST_REPORT.md`](TEST_REPORT.md),
+[`docs/v9-audit.md`](docs/v9-audit.md), [`CHANGELOG.md`](CHANGELOG.md).
+
+| Area | What changed |
+|---|---|
+| Security | Safe URL decoding, prototype-pollution-proof store, JSON-only POSTs (CSRF), Host allowlist (DNS rebinding), `127.0.0.1` by default, security headers and a hash-based CSP, request validation, token-bucket rate limits |
+| Reliability | Atomic async saves with max wait and retry, corrupt-file quarantine, request deadline for agents, per-conversation locks, graceful shutdown, readiness and metrics endpoints, JSON logs with request ids |
+| Performance | Counting mode for evidence (2.5–6× faster), precompressed in-memory static files with ETag/304, pre-serialised catalog |
+| Algorithms | A real `MinHeap` and head-index queues in the code you read; steps identical to v8 across 4,420 compared runs |
+| Tooling | `npm run check:inventory`, `npm run bench`, `npm run compare:generators`, `npm run e2e:walkthrough`, `npm run e2e:screenshots` |
+
+New settings are documented in `.env.example` (`HOST`, `ALLOWED_HOSTS`, `TRUST_PROXY`, `LOG_LEVEL`,
+`AGENT_DEADLINE_MS`, `PROFILE_LIMIT`, rate limits per route class).
+
+```bash
+npm run check:inventory   # nothing from the v8 baseline may disappear
+curl -s localhost:8787/api/health/ready
+curl -s localhost:8787/api/metrics          # local clients only
+```
 
 ## Roadmap
 

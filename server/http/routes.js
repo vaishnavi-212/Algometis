@@ -12,6 +12,7 @@ import { Command } from '../agent/graphEngine.js'
 import { freshInput } from '../agent/solveGraph.js'
 import { runTutor } from '../agent/tutor.js'
 import { HttpError } from './errors.js'
+import { RawJson } from './body.js'
 import { isLoopback } from './security.js'
 import * as V from './validate.js'
 
@@ -63,6 +64,7 @@ export function buildRoutes({ llm, store, solveGraph, checkpointer, cfg, metrics
     inputKinds: Object.fromEntries(Object.entries(INPUT_KINDS).map(([k, v]) => [k, { label: v.label, limits: v.limits }])),
   })
   const deadline = () => Date.now() + cfg.agentDeadlineMs
+  const catalogJson = new RawJson(JSON.stringify(catalogBody())) // the catalog never changes at run time: serialise once
 
   return {
     'GET /api/health': async () => ({ ok: true, provider: llm.provider, label: llm.label, model: llm.model, offlineDemo: !!llm.isMock, llm: llm.status ? llm.status() : null }),
@@ -77,7 +79,7 @@ export function buildRoutes({ llm, store, solveGraph, checkpointer, cfg, metrics
       return { ...metrics.snapshot(), store: store.status ? store.status() : null, llm: llm.status ? llm.status().stats : null }
     },
 
-    'GET /api/catalog': async () => catalogBody(),
+    'GET /api/catalog': async () => catalogJson,
 
     'POST /api/agent/solve': async ({ body }) => {
       const v = V.validateSolve(body)

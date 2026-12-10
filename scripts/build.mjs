@@ -2,6 +2,7 @@
 import * as esbuild from 'esbuild'
 import fs from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -25,9 +26,20 @@ const options = {
   logLevel: 'info',
 }
 
-// styles.css → dist/app.css
+// styles.css → dist/app.css (minified in production builds)
 const copyCss = () => fs.copyFileSync(path.join(root, 'src/styles.css'), path.join(dist, 'app.css'))
 copyCss()
+
+// Precompressed copies for the server (it uses them only when they are newer than the source file).
+function compressAll() {
+  for (const name of ['index.html', 'app.js', 'app.css']) {
+    const file = path.join(dist, name)
+    if (!fs.existsSync(file)) continue
+    const data = fs.readFileSync(file)
+    fs.writeFileSync(`${file}.br`, zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.length } }))
+    fs.writeFileSync(`${file}.gz`, zlib.gzipSync(data, { level: 9 }))
+  }
+}
 
 if (watch) {
   const ctx = await esbuild.context(options)
@@ -36,4 +48,11 @@ if (watch) {
   console.log('esbuild watching src/ …')
 } else {
   await esbuild.build(options)
+  const css = fs.readFileSync(path.join(dist, 'app.css'), 'utf8')
+  const min = await esbuild.transform(css, { loader: 'css', minify: true, target: ['es2022'] })
+  fs.writeFileSync(path.join(dist, 'app.css'), min.code)
+  compressAll()
+  const size = (f) => `${(fs.statSync(path.join(dist, f)).size / 1024).toFixed(1)}kb`
+  console.log(`  dist/app.css  ${size('app.css')} (minified; source ${(Buffer.byteLength(css) / 1024).toFixed(1)}kb)`)
+  console.log(`  precompressed: app.js.br ${size('app.js.br')}, app.js.gz ${size('app.js.gz')}, app.css.br ${size('app.css.br')}, index.html.br ${size('index.html.br')}`)
 }

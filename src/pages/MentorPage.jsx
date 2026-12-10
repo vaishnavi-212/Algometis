@@ -59,7 +59,7 @@ export function SolvePage({ store, setStore, health }) {
         <div className="card-h" style={{ paddingBottom: 12, borderBottom: '1px solid var(--border)' }}>
           <div>
             <Kicker>AI mentor</Kicker>
-            <h3 style={{ fontSize: 16, marginTop: 4 }}>Describe your problem</h3>
+            <h1 style={{ fontSize: 16, marginTop: 4 }}>Describe your problem</h1>
           </div>
           <span className="grow" />
           {messages.length > 0 && (

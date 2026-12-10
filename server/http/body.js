@@ -54,3 +54,10 @@ export function readJsonBody(req, { limit = 256 * 1024 } = {}) {
     })
   })
 }
+
+/** A response body that is already serialised (e.g. the catalog, serialised once at start-up). */
+export class RawJson {
+  constructor(text) {
+    this.text = text
+  }
+}

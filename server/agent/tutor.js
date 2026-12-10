@@ -56,7 +56,7 @@ export async function runTutor({ llm, store, studentId, algoId, input, stepIndex
     run_with_custom_input: (args) => {
       const { input: newInput, error } = readInput(args)
       if (error) return { error }
-      const r = runAlgorithm(algoId, newInput)
+      const r = runAlgorithm(algoId, newInput, { count: true }) // the browser re-runs it with full frames
       if (r.ok) actions.push({ type: 'load_input', input: newInput })
       return summarizeRun(r)
     },

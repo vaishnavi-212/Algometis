@@ -4,7 +4,7 @@
 import { ALGORITHMS } from './registry.js'
 import { GENERATORS } from './algorithms/index.js'
 import { validateInput } from './schemas.js'
-import { deepEqual, jsonSafe } from './util.js'
+import { deepEqual, jsonSafe, counting } from './util.js'
 
 export function validateFor(algoId, input) {
   const A = ALGORITHMS[algoId]
@@ -12,11 +12,15 @@ export function validateFor(algoId, input) {
   return validateInput(A.inputKind, input, A.rules)
 }
 
-/** Validate + run. Returns steps too (callers that send results over the wire should drop them). */
-export function runAlgorithm(algoId, input) {
+/**
+ * Validate + run. Returns steps too (callers that send results over the wire should drop them).
+ * { count: true } runs in counting mode: steps are { line } only (same length, results and stats).
+ */
+export function runAlgorithm(algoId, input, { count = false } = {}) {
   const v = validateFor(algoId, input)
   if (!v.valid) return { ok: false, algoId, errors: v.errors, warnings: v.warnings }
-  const out = GENERATORS[algoId].run(structuredClone(input))
+  const exec = () => GENERATORS[algoId].run(structuredClone(input))
+  const out = count ? counting(exec) : exec()
   return { ok: true, algoId, steps: out.steps, result: out.result, warnings: v.warnings, facts: v.facts }
 }
 
@@ -35,7 +39,7 @@ export function summarizeRun(run) {
 }
 
 export function compareAlgorithms(algoIds, input) {
-  const runs = algoIds.map((id) => runAlgorithm(id, input))
+  const runs = algoIds.map((id) => runAlgorithm(id, input, { count: true }))
   const okRuns = runs.filter((r) => r.ok)
   const first = okRuns[0]
   const rows = runs.map((r) => ({ ...summarizeRun(r), sameAnswerAsFirst: r.ok && first ? deepEqual(r.result.compare, first.result.compare) : null }))
