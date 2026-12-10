@@ -7,7 +7,7 @@ import { HttpError, toErrorResponse } from './errors.js'
 import { readJsonBody, RawJson } from './body.js'
 
 export { RawJson }
-import { hostAllowed, BASE_HEADERS } from './security.js'
+import { hostAllowed, originAllowed, BASE_HEADERS } from './security.js'
 import { createRateLimiter, routeClass, clientKey } from './rateLimit.js'
 import { createMetrics } from './metrics.js'
 import { createLogger } from './log.js'
@@ -62,6 +62,20 @@ export function createHttpApp({ llm, store, storage, idSecret, solveGraph, check
         throw new HttpError(400, 'Malformed URL')
       }
       const { pathname } = url
+      // CORS: the frontend may be served from another domain (Vercel) than this API (Render)
+      if (pathname.startsWith('/api/') && req.headers.origin) {
+        if (originAllowed(req.headers.origin, cfg.allowedOrigins)) {
+          res.setHeader('access-control-allow-origin', req.headers.origin)
+          res.setHeader('access-control-expose-headers', 'x-student-id, x-request-id, retry-after')
+          res.setHeader('vary', 'Origin')
+        }
+        if (req.method === 'OPTIONS') {
+          routeKey = 'cors-preflight'
+          if (!res.getHeader('access-control-allow-origin')) throw new HttpError(403, 'Origin not allowed')
+          res.writeHead(204, { 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type, accept, authorization', 'access-control-max-age': '600', ...BASE_HEADERS })
+          return res.end()
+        }
+      }
       if (!pathname.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method not allowed')
         return statics.serve(req, res, pathname)

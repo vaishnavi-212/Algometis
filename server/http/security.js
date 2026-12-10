@@ -41,19 +41,36 @@ export function inlineScriptHashes(html) {
   return out
 }
 
-export function cspFor(scriptHashes = []) {
+export function cspFor(scriptHashes = [], { connectSrc = [], frameAncestors = true } = {}) {
   return [
     "default-src 'self'",
     `script-src 'self' ${scriptHashes.join(' ')}`.trim(),
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     "img-src 'self' data:",
-    "connect-src 'self'",
+    ["connect-src 'self'", ...connectSrc].join(' '),
     "object-src 'none'",
     "base-uri 'none'",
-    "frame-ancestors 'none'",
+    frameAncestors && "frame-ancestors 'none'",
     "form-action 'self'",
-  ].join('; ')
+  ].filter(Boolean).join('; ')
+}
+
+/**
+ * CORS: is this browser origin allowed to call the API? Exact origins, or a pattern with "*" in the
+ * host (https://algometis-*.vercel.app matches Vercel preview deployments). Never a bare "*".
+ */
+export function originAllowed(origin, allowed = []) {
+  if (!origin || !allowed.length) return false
+  const o = String(origin).toLowerCase().replace(/\/+$/, '')
+  for (const a of allowed) {
+    if (a === o) return true
+    if (a.includes('*') && a !== '*') {
+      const re = new RegExp(`^${a.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[a-z0-9-]+')}$`)
+      if (re.test(o)) return true
+    }
+  }
+  return false
 }
 
 export const BASE_HEADERS = {

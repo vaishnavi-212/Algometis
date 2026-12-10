@@ -112,11 +112,17 @@ function parsePrices(raw) {
 }
 
 export function buildConfig(env = process.env) {
+  const onRender = String(env.RENDER || '').toLowerCase() === 'true'
   return {
     port: num(env.PORT, 8787, { min: 0, max: 65535, int: true }),
-    host: String(env.HOST || '127.0.0.1').trim(),
-    allowedHosts: list(env.ALLOWED_HOSTS).map((h) => h.toLowerCase()),
-    trustProxy: bool(env.TRUST_PROXY, false),
+    // On Render (it sets RENDER=true) the server must listen on every interface, sits behind Render's
+    // proxy, and is reached by the hostname Render gives it.
+    host: String(env.HOST || (onRender ? '0.0.0.0' : '127.0.0.1')).trim(),
+    allowedHosts: [...list(env.ALLOWED_HOSTS), ...(env.RENDER_EXTERNAL_HOSTNAME ? [env.RENDER_EXTERNAL_HOSTNAME] : [])].map((h) => h.toLowerCase()),
+    trustProxy: bool(env.TRUST_PROXY, onRender),
+    // Browser origins allowed to call the API from another domain (the frontend on Vercel), e.g.
+    // https://algometis.vercel.app. A "*" inside a host matches preview URLs: https://algometis-*.vercel.app
+    allowedOrigins: list(env.ALLOWED_ORIGINS).map((o) => o.toLowerCase().replace(/\/+$/, '')),
     logLevel: String(env.LOG_LEVEL || 'info').trim().toLowerCase(),
     bodyLimit: num(env.BODY_LIMIT_BYTES, 256 * 1024, { min: 1024, int: true }),
     agentDeadlineMs: num(env.AGENT_DEADLINE_MS, 90000, { min: 1000, int: true }),

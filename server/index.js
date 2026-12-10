@@ -22,6 +22,7 @@ export function createApp({ llm, store, storage, staticDir = path.join(ROOT, 'di
   const checkpointer = storage.checkpointer
   const solveGraph = buildSolveGraph({ checkpointer })
   // signed student ids: ID_SECRET, or a secret kept next to durable data (in-memory storage: per process)
+  if (!cfg.idSecret && process.env.RENDER === 'true') logger.warn({ msg: 'ID_SECRET is not set: Render wipes the disk on each deploy, so students would lose their signed ids. Set ID_SECRET.' })
   const idSecret = cfg.idSecret || (storage.kind === 'memory' ? undefined : loadOrCreateSecret(cfg.dataDir, { log: logger.event }))
   return createHttpApp({ llm, store, storage, idSecret, solveGraph, checkpointer, staticDir, cfg, logger, now, rateLimiter })
 }
@@ -80,7 +81,7 @@ if (isMain) {
     if (st?.check)
       st.check().then(
         () => config.logLevel !== 'silent' && console.log(`  Storage: Supabase database ${config.supabaseUrl} (tables found, key works)\n`),
-        (e) => console.error(`  Storage: the Supabase database is not ready: ${e.message}\n  Run docs/supabase-schema.sql in the Supabase SQL editor and check SUPABASE_URL / SUPABASE_SECRET_KEY.\n`),
+        (e) => console.error(`  Storage: the Supabase database is not ready: ${e.message}\n  Run supabase/schema.sql in the Supabase SQL editor and check SUPABASE_URL / SUPABASE_SECRET_KEY.\n`),
       )
   })
   let signals = 0
