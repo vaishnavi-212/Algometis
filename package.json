@@ -18,7 +18,8 @@
     "bench": "node scripts/bench/run.mjs",
     "compare:generators": "node scripts/compare/generators.mjs",
     "e2e:walkthrough": "node scripts/e2e/walkthrough.mjs",
-    "e2e:screenshots": "node scripts/e2e/screenshots.mjs"
+    "e2e:screenshots": "node scripts/e2e/screenshots.mjs",
+    "eval": "node evals/run.mjs"
   },
   "dependencies": {
     "react": "19.2.8",

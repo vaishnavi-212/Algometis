@@ -8,6 +8,7 @@
 // It is ~150 lines so you can read and explain every part of it.
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { emitEvent, emitTraces } from './events.js'
 
 export const START = '__start__'
 export const END = '__end__'
@@ -130,8 +131,11 @@ class CompiledGraph {
    *   input   = partial state for a new run, or new Command({ resume }) to continue after interrupt()
    *   context = passed to every node as 2nd argument (llm, stores...)
    *   onNode  = optional callback(nodeName) for progress reporting
+   *   onUpdate = optional callback(nodeName, update) after each node (v10, for live progress)
+   * v10: when a progress stream is active (agent/events.js), each node start and the node's new
+   * `trace` entries are emitted as events.
    */
-  async invoke(input, { threadId, context = {}, onNode } = {}) {
+  async invoke(input, { threadId, context = {}, onNode, onUpdate } = {}) {
     const saved = threadId ? await this.checkpointer.get(threadId) : null
     let state
     let next
@@ -155,6 +159,7 @@ class CompiledGraph {
       const fn = this.g.nodes.get(next)
       if (!fn) throw new Error(`unknown node "${next}"`)
       onNode?.(next)
+      emitEvent('node', { node: next })
       let update
       try {
         update = await als.run(resumeCtx, () => fn(state, context))
@@ -166,6 +171,8 @@ class CompiledGraph {
         throw e
       }
       resumeCtx.hasResume = false
+      if (update && update.trace) emitTraces(update.trace)
+      onUpdate?.(next, update)
       state = this.apply(state, update)
       path.push(next)
       next = this.route(next, state)

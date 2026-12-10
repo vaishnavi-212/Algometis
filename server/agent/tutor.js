@@ -11,8 +11,9 @@ import { jsonSafe } from '../../shared/util.js'
 import { config } from '../config.js'
 import { T } from './trace.js'
 import { readInput } from './tools.js'
+import { TUTOR_TOOLS } from '../agents/allowlists.js'
 
-const TOOLS = [
+export const TUTOR_TOOL_DEFS = [
   { name: 'get_step', description: 'Read one step: message, why, code line, and exact variable values.', parameters: { type: 'object', required: ['index'], properties: { index: { type: 'integer', description: '0-based step index' } } } },
   {
     name: 'find_steps',
@@ -67,9 +68,10 @@ export async function runTutor({ llm, store, studentId, algoId, input, stepIndex
     llm,
     system: TUTOR_SYSTEM({ name: A.name, code: code.code, lines: code.lines, stepIndex: idx, total: steps.length, complexity: A.complexity.time }),
     messages,
-    tools: TOOLS,
+    tools: TUTOR_TOOL_DEFS,
     handlers,
     maxTurns: config.agent.maxTutorTurns,
+    allow: TUTOR_TOOLS, // v10: allowlist enforced in code (server/agents/allowlists.js)
     node: 'tutor',
     purpose: 'tutor',
     hint: () => ({ question, stepIndex: idx, inputKind: A.inputKind, input }),

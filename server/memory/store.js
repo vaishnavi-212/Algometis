@@ -9,6 +9,9 @@
 //   - writes are async and atomic (temp file + fsync + rename), single-flight, debounced 100 ms
 //     with a 1 s max wait; a failed write is retried after 1 s and reported by status();
 //   - reading a profile never creates one; PROFILE_LIMIT caps how many are stored.
+//
+// v10: an optional `backend` ({ load(), save(changedEntries) }) replaces the JSON file, so the same
+// store logic (debounce, max wait, retry, limits, status) runs on top of SQLite (server/storage/).
 
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
@@ -40,7 +43,7 @@ export class ProfileLimitError extends Error {
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** Normalise one stored entry; returns null if it is not usable. */
-function reviveProfile(id, raw) {
+export function reviveProfile(id, raw) {
   if (!isValidId(id) || !isObj(raw)) return null
   const studied = {}
   if (isObj(raw.studied)) for (const [k, v] of Object.entries(raw.studied)) if (!RESERVED.has(k) && isObj(v) && Number.isFinite(v.count)) studied[k] = { count: v.count, last: typeof v.last === 'string' ? v.last : null }
@@ -53,20 +56,30 @@ function reviveProfile(id, raw) {
 
 const blank = (id) => ({ id, name: null, createdAt: new Date().toISOString(), studied: {}, recommended: [], tutorQuestions: {} })
 
-export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000, retryMs = 1000, limit = Number(process.env.PROFILE_LIMIT) || 100000, now = () => Date.now(), log = () => {} } = {}) {
+export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000, retryMs = 1000, limit = Number(process.env.PROFILE_LIMIT) || 100000, now = () => Date.now(), log = () => {}, backend = null } = {}) {
   const file = path.join(dataDir, 'profiles.json')
   const tmp = `${file}.tmp`
   const db = new Map()
+  const dirty = new Set() // ids changed since the last save (used by a backend that saves rows)
   const status = { ok: true, lastError: null, lastSavedAt: null, lastFailedAt: null, quarantined: null, skipped: 0, writes: 0, failures: 0 }
 
   // ---------------------------------------------------------------- load
-  try {
-    fs.mkdirSync(dataDir, { recursive: true })
-  } catch (e) {
-    status.ok = false
-    status.lastError = `cannot create data dir: ${e.message}`
+  if (backend) {
+    for (const [id, raw] of backend.load()) {
+      const p = reviveProfile(id, raw)
+      if (p) db.set(id, p)
+      else status.skipped++
+    }
+    if (status.skipped) log({ level: 'warn', msg: 'skipped malformed profile entries', count: status.skipped })
+  } else {
+    try {
+      fs.mkdirSync(dataDir, { recursive: true })
+    } catch (e) {
+      status.ok = false
+      status.lastError = `cannot create data dir: ${e.message}`
+    }
   }
-  if (fs.existsSync(file)) {
+  if (!backend && fs.existsSync(file)) {
     let parsed
     try {
       parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -103,8 +116,21 @@ export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000
   const serialize = () => JSON.stringify(Object.fromEntries(db), null, 2)
 
   async function writeOnce() {
+    if (backend) {
+      const ids = [...dirty]
+      dirty.clear()
+      dirtySince = 0
+      try {
+        await backend.save(ids.map((id) => [id, db.get(id)]).filter(([, p]) => p))
+      } catch (e) {
+        for (const id of ids) dirty.add(id)
+        throw e
+      }
+      return
+    }
     const data = serialize()
     dirtySince = 0
+    dirty.clear()
     const fh = await fsp.open(tmp, 'w')
     try {
       await fh.writeFile(data)
@@ -169,6 +195,7 @@ export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000
       p = blank(id)
       db.set(id, p)
     }
+    dirty.add(id)
     return p
   }
   const view = (p) => {
@@ -223,7 +250,7 @@ export function createProfileStore(dataDir, { debounceMs = 100, maxWaitMs = 1000
       if (!status.ok) throw new Error(status.lastError || 'save failed')
     },
     status() {
-      return { ...status, profiles: db.size, pending: !!dirtySince, limit, readOnly }
+      return { ...status, profiles: db.size, pending: !!dirtySince, limit, readOnly, backend: backend ? backend.kind || 'custom' : 'json' }
     },
     size: () => db.size,
     /** Iterate all profiles (read-only copies), used by aggregate tools. */

@@ -133,6 +133,25 @@ function tutorStep(messages, hint) {
   return { text: text + '\n\n(Offline demo tutor: answers are built from the step data. Connect an LLM for free-form explanations.)', toolCalls: [] }
 }
 
+// v10 Supervisor: deterministic routing rules with the same tool protocol (handoff_to / ask_student / finish).
+const WANTS_EXPLAIN = /\b(explain|walk me through|step by step|step-by-step|how does (it|that|this) work|teach me|show me how)\b/i
+function supervisorStep(hint) {
+  const call = (name, args) => ({ text: '', toolCalls: [{ id: `mock_${name}_${(hint.handoffs || []).length}`, name, args }] })
+  const handoffs = hint.handoffs || []
+  const text = String(hint.message || '')
+  const t = text.toLowerCase()
+  if (!handoffs.length) {
+    if (hint.hasCode) return call('handoff_to', { agent: 'code_review', task: 'Review the attached C program against the assignment question.' })
+    if (hint.algoId) return call('handoff_to', { agent: 'tutor', task: text })
+    const words = t.split(/\s+/).filter(Boolean).length
+    if (!hint.asked && words < 4 && !guessFamily(t) && !DSA_TERMS.test(t)) return call('ask_student', { question: 'Could you tell me a bit more? Describe the real-world task (for example "the fastest route between 5 places"), paste your C code for a review, or ask about an algorithm.' })
+    return call('handoff_to', { agent: 'solve', task: 'Find the best algorithm for the student’s problem.' })
+  }
+  const last = handoffs.at(-1)
+  if (last.agent === 'solve' && last.status === 'done' && last.algorithmId && WANTS_EXPLAIN.test(text) && !handoffs.some((h) => h.agent === 'tutor')) return call('handoff_to', { agent: 'tutor', task: `Explain step by step how ${last.name || last.algorithmId} works on this input.` })
+  return call('finish', { answer: hint.composed || 'Done.' })
+}
+
 export function createMock() {
   return {
     label: 'Offline demo mode',
@@ -157,6 +176,8 @@ export function createMock() {
           return { text: `Good question. In offline demo mode I can't answer free-form questions, but you can open **Learn** to step through any algorithm with its code and a "why" for every step. ${hint.mentioned ? `For ${hint.mentioned.name}: ${hint.mentioned.whenToUse}` : ''}`, toolCalls: [] }
         case 'tutor':
           return tutorStep(messages, hint)
+        case 'supervisor':
+          return supervisorStep(hint)
         default:
           return { text: 'OK.', toolCalls: [] }
       }

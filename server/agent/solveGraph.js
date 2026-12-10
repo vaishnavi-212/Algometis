@@ -19,6 +19,7 @@ import { ALGORITHMS } from '../../shared/registry.js'
 import { validateFor, buildEvidence } from '../../shared/evidence.js'
 import { jsonSafe } from '../../shared/util.js'
 import { config } from '../config.js'
+import { SOLVE_TOOLS } from '../agents/allowlists.js'
 
 const append = (a = [], b = []) => [...a, ...(Array.isArray(b) ? b : [b])]
 const v = (def) => ({ default: def })
@@ -163,6 +164,7 @@ async function executorNode(state, { llm }) {
     tools: EXECUTOR_TOOLS,
     handlers: executorHandlers(sink, { story: studentText(state) }),
     maxTurns: config.agent.maxExecutorTurns,
+    allow: SOLVE_TOOLS, // v10: allowlist enforced in code (server/agents/allowlists.js)
     node: 'executor',
     stopTool: 'submit_recommendation',
     purpose: 'executor',

@@ -26,12 +26,12 @@ export async function startApp({ env = {}, staticDir, store, llm = mockLLM(), ho
   const dir = staticDir || tmpDir('static-')
   if (!staticDir) fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><html><head><script>var a=1</script></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>')
   if (!staticDir) fs.writeFileSync(path.join(dir, 'app.js'), 'console.log(1)')
-  store ||= createProfileStore(tmpDir('data-'))
+  if (!rest.storage) store ||= createProfileStore(tmpDir('data-'))
   const logger = silentLogger()
   const server = createApp({ llm, store, staticDir: dir, cfg, logger, ...rest })
   await new Promise((r) => server.listen(0, host, r))
   const base = `http://127.0.0.1:${server.address().port}`
-  return { base, server, store, logger, dir, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r) }) }
+  return { base, server, store: server.app.store, logger, dir, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r) }) }
 }
 
 export const postJson = (base, p, body, headers = {}) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) })

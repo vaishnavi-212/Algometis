@@ -3,6 +3,7 @@
 
 import { T } from './trace.js'
 import { jsonSafe } from '../../shared/util.js'
+import { emitTrace } from './events.js'
 
 /**
  * @param {object} o
@@ -16,10 +17,21 @@ import { jsonSafe } from '../../shared/util.js'
  * @param {string} [o.stopTool]  calling this tool ends the loop
  * @param {string} [o.purpose]   for the offline mock
  * @param {function} [o.hint]    () => hint object for the offline mock
+ * @param {string[]} [o.allow]   v10: the agent's tool allowlist (server/agents/allowlists.js). Tools outside it
+ *                               are not offered to the model, and a call to one is refused in code.
+ * @param {string[]} [o.stopTools] v10: more tools that end the loop (like stopTool)
  */
-export async function runToolLoop({ llm, system, messages, tools, handlers, maxTurns, node, stopTool, purpose, hint }) {
+export async function runToolLoop({ llm, system, messages, tools, handlers, maxTurns, node, stopTool, purpose, hint, allow, stopTools = [] }) {
   const msgs = [...messages]
   const trace = []
+  // every trace entry is also sent live to an active progress stream (no-op otherwise)
+  trace.push = (...entries) => {
+    for (const e of entries) emitTrace(e)
+    return Array.prototype.push.apply(trace, entries)
+  }
+  const allowed = allow ? new Set(allow) : null
+  if (allowed) tools = tools.filter((t) => allowed.has(t.name))
+  const stops = new Set([stopTool, ...stopTools].filter(Boolean))
   let finalText = ''
   for (let turn = 1; turn <= maxTurns; turn++) {
     const res = await llm.chat({ system, messages: msgs, tools, toolChoice: 'auto', purpose, hint: hint ? hint() : undefined })
@@ -37,7 +49,10 @@ export async function runToolLoop({ llm, system, messages, tools, handlers, maxT
       if (tc.args && tc.args.__invalidJson) {
         result = { error: 'Your tool arguments were not valid JSON. Send valid JSON matching the schema.' }
         ok = false
-      } else if (!handlers[tc.name]) {
+      } else if (allowed && !allowed.has(tc.name)) {
+        result = { error: `Tool "${tc.name}" is not allowed for this agent. Allowed: ${[...allowed].join(', ')}` }
+        ok = false
+      } else if (!Object.hasOwn(handlers, tc.name)) {
         result = { error: `Unknown tool "${tc.name}". Available: ${Object.keys(handlers).join(', ')}` }
         ok = false
       } else {
@@ -52,9 +67,9 @@ export async function runToolLoop({ llm, system, messages, tools, handlers, maxT
       const safe = jsonSafe(result)
       trace.push(T.result(node, tc.name, safe, ok))
       msgs.push({ role: 'tool', toolCallId: tc.id, name: tc.name, content: JSON.stringify(safe) })
-      if (stopTool && tc.name === stopTool && ok) stop = true
+      if (stops.has(tc.name) && ok) stop = true
     }
-    if (stop) return { messages: msgs, trace, turns: turn, finalText, stopped: true }
+    if (stop) return { messages: msgs, trace, turns: turn, finalText, stopped: true, lastToolCalls: res.toolCalls }
   }
   trace.push(T.error(node, `Stopped after ${maxTurns} turns (guardrail)`, 'The loop hit its maximum number of LLM calls.'))
   return { messages: msgs, trace, turns: maxTurns, finalText, stopped: false, exhausted: true }
