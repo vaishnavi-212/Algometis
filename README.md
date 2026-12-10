@@ -14,7 +14,7 @@ Transform real-world problems into algorithmic solutions through AI reasoning, e
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)]()
 [![Node.js](https://img.shields.io/badge/Node.js-Backend-339933?logo=nodedotjs&logoColor=white)]()
 [![AI](https://img.shields.io/badge/AI-Agentic%20Architecture-8B5CF6)]()
-[![Algorithms](https://img.shields.io/badge/Algorithms-20-00A98F)]()
+[![Algorithms](https://img.shields.io/badge/Algorithms-22-00A98F)]()
 
 <br/>
 
@@ -48,6 +48,9 @@ Instead of manually searching for solutions, students can describe problems in n
 | 💻 | **C Code Review** | Analyses C programs using static analysis and complexity heuristics. |
 | 🎮 | **Practice Arena** | Interactive challenges to strengthen algorithmic thinking. |
 | 🧠 | **Student Memory** | Maintains learning context for personalized interactions. |
+| 🧭 | **Coach agent** (v10) | Plans your next topics with spaced reviews and revises the plan as your results change. |
+| 📝 | **Quiz agent** (v10) | Quizzes built from real algorithm runs; every answer key is verified before you see it. |
+| 🏫 | **Teacher agent** (v10) | Class-level questions over aggregate, anonymous data (admin only). |
 
 ## Preview
 
@@ -141,15 +144,15 @@ flowchart TD
 
 ## Algorithm Library
 
-**20 algorithms across five categories.**
+**22 algorithms across five categories.**
 
 | Category | Algorithms |
 |---|---|
 | Searching | Linear Search, Binary Search |
 | Sorting | Bubble, Insertion, Merge, Quick |
-| Graphs | BFS, DFS, Dijkstra, Bellman-Ford, Floyd-Warshall, Prim's, Kruskal's, Topological Sort |
+| Graphs | BFS, DFS, Dijkstra, A\* (v10), Bellman-Ford, Floyd-Warshall, Prim's, Kruskal's, Topological Sort |
 | Greedy | Fractional Knapsack, Activity Selection, Greedy Coin Change |
-| Dynamic Programming | 0/1 Knapsack, LCS, Coin Change |
+| Dynamic Programming | 0/1 Knapsack, LCS, Edit Distance (v10), Coin Change |
 
 ## AI Infrastructure
 
@@ -181,7 +184,7 @@ Provider routing supports configurable selection, failover and offline rule-base
 | Agent Framework | Custom tool-calling architecture |
 | Algorithm Engine | JavaScript |
 | Data Exchange | JSON |
-| Persistence | JSON files, LocalStorage |
+| Persistence | `node:sqlite` with a JSON-file fallback (v10), LocalStorage |
 | Build | esbuild |
 | Testing | Node.js Test Runner |
 
@@ -193,9 +196,12 @@ Provider routing supports configurable selection, failover and offline rule-base
 algometis/
 ├── server/
 │   ├── agent/          # Agent orchestration and tools
+│   ├── agents/         # v10 agents: registry, Supervisor, Code Review, Faithfulness, Coach, Quiz, Teacher, safety, budgets
 │   ├── http/           # HTTP layer: routing, validation, security, rate limits, static files (v9)
 │   ├── llm/            # Provider adapters and routing
 │   ├── memory/         # Student memory
+│   ├── security/       # Signed student ids and the admin token (v10)
+│   ├── storage/        # node:sqlite or JSON: profiles, checkpoints, run traces (v10)
 │   └── index.js        # Backend server
 │
 ├── shared/
@@ -213,6 +219,8 @@ algometis/
 │   └── App.jsx
 │
 ├── tests/              # Automated test suites
+├── evals/              # Agent evaluation: cases, runner, committed results (v10)
+├── .github/workflows/  # CI: Node 20 + 22 on Ubuntu, Node 22 on Windows (v10)
 ├── scripts/            # Build and development scripts
 │   ├── bench/          # Load + micro benchmarks (v9)
 │   ├── compare/        # Generator comparison against a baseline checkout (v9)
@@ -314,6 +322,46 @@ npm run check:inventory   # nothing from the v8 baseline may disappear
 curl -s localhost:8787/api/health/ready
 curl -s localhost:8787/api/metrics          # local clients only
 ```
+
+## Version 10: Agentic expansion
+
+Version 10 turns AlgoMetis into a team of **eight cooperating agents**. Each one chooses its own tool
+calls in a loop, uses memory, checks its output with a verifier, writes a visible trace and runs within
+budgets. Everything still works offline. The grading guide is [`docs/AGENTS.md`](docs/AGENTS.md); see
+also [`CHANGELOG.md`](CHANGELOG.md) and [`TEST_REPORT.md`](TEST_REPORT.md).
+
+| Agent | What it does | Verifier |
+|---|---|---|
+| **Supervisor** | Routes each message to a specialist with `handoff_to`, `ask_student` and `finish`; can chain them (Solve → Tutor) | allowlist and handoff limits in code |
+| **Solve** | 12-node graph: story → best algorithm → input from your data → explanation | Faithfulness critic, deterministic critic, fact-check |
+| **Tutor** | Answers questions inside the visualizer from real step data | facts only from tool results |
+| **Code Review** | 7 tools over your C code (never compiled or run) | explanation checked against the tool results |
+| **Faithfulness critic** | Checks that Solve's input matches your story | issues must quote the story |
+| **Coach** | Your learning plan with spaced reviews, revised as you go | plan checked: catalog ids, prerequisites |
+| **Quiz** | Questions from real algorithm runs; adapts to you | every answer key recomputed |
+| **Teacher** (admin) | Class-level questions over anonymous aggregates | every number checked; groups under 3 hidden |
+
+What you can try:
+- **AI Mentor** shows the agents working live.
+- **Code Review** has an *Agent steps* tab.
+- **Practice → Quiz** (`#/practice/quiz`) and **Coach** (`#/coach`) work together.
+- **Teacher** (`#/teacher`) is for admins.
+- A short tour appears on your first visit.
+
+```bash
+npm run eval              # 70 agent cases, deterministic offline (70/70)
+npm run eval -- --live    # the same cases on real providers (needs keys in .env)
+curl -N -X POST localhost:8787/api/agent/stream -H 'content-type: application/json' \
+  -d '{"message":"Cheapest way from A to C: A-B 2, B-C 3, A-C 9 minutes"}'   # live agent events (SSE)
+curl -s localhost:8787/api/agents   # the agent registry: tools, budgets, memory, verifier, offline path
+```
+
+New settings are documented in `.env.example`:
+- `STORAGE` (`auto`, `sqlite` or `json`);
+- `ID_SECRET` (signed student ids);
+- `ADMIN_TOKEN` (metrics, run traces, Teacher);
+- `FAITHFULNESS_CRITIC`;
+- per-run budgets and `LLM_PRICES`.
 
 ## Roadmap
 

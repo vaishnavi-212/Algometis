@@ -1,4 +1,5 @@
 import React from 'react'
+export { eventToTrace } from '../agentEvents.js'
 
 const NODE_LABEL = {
   memory: 'Memory',
@@ -14,9 +15,16 @@ const NODE_LABEL = {
   concept: 'Concept answer',
   unmatched: 'No match',
   tutor: 'Tutor',
+  // v10 agents
+  supervisor: 'Supervisor (routes to specialists)',
+  faithfulness: 'Faithfulness critic',
+  code_review: 'Code Review agent',
+  coach: 'Coach agent',
+  quiz: 'Quiz agent',
+  teacher: 'Teacher agent',
 }
 
-const KIND_LABEL = { tool_call: 'tool call', tool_result: 'result', llm: 'LLM', decision: 'decision', check: 'check', interrupt: 'paused', memory: 'memory', error: 'error' }
+const KIND_LABEL = { tool_call: 'tool call', tool_result: 'result', llm: 'LLM', decision: 'decision', check: 'check', interrupt: 'paused', memory: 'memory', error: 'error', handoff: 'handoff' }
 
 export function TracePanel({ trace }) {
   const groups = []
@@ -53,3 +61,21 @@ function prettify(s) {
     return s
   }
 }
+
+/** v10: live agent progress, rendered with the same trace view as finished runs. */
+export function LiveTrace({ items, current }) {
+  return (
+    <div className="live-trace" aria-live="polite">
+      <div className="row" style={{ gap: 8 }}>
+        <span className="spinner" />
+        <strong className="small">Live agent progress</strong>
+        {current && <span className="chip cyan">{NODE_LABEL[current] || current}</span>}
+        <span className="grow" />
+        <span className="tiny subtle">{items.length} steps</span>
+      </div>
+      <TracePanel trace={items} />
+    </div>
+  )
+}
+
+export const nodeLabel = (n) => NODE_LABEL[n] || n

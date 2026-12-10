@@ -3,13 +3,16 @@ import { ALGORITHMS, CATEGORIES } from '../../shared/registry.js'
 import { PredictGame } from '../practice/PredictGame.jsx'
 import { GuessGame, FitsGame } from '../practice/Games.jsx'
 import { loadStats } from '../practice/stats.js'
-import { Kicker } from '../components/ui.jsx'
+import { QuizGame } from '../practice/QuizGame.jsx'
+import { Kicker, Icon } from '../components/ui.jsx'
 import { PracticeCards } from './HomePage.jsx'
 
 const GAMES = [
   ['predict', 'Predict the next step', 'Before each step is revealed, guess which line runs next or what happens. Trains you to “run the code in your head”.', 'target'],
   ['guess', 'Guess the algorithm', 'A mystery animation plays with the name and code hidden. Recognise the algorithm from how the data moves.', 'eye'],
   ['fits', 'Which algorithm fits?', 'Random real-world constraints. Choose the best algorithm; the answer is checked by the same rules the AI agent uses.', 'route'],
+  // v10: quiz mode (the Quiz agent); listed on this page only, the home page cards are unchanged
+  ['quiz', 'Quiz (agent)', 'Questions built from real runs of each algorithm. A verifier recomputes every answer key; your results feed the Coach’s learning plan.', 'spark'],
 ]
 
 function PredictPicker() {
@@ -38,7 +41,7 @@ function PredictPicker() {
   )
 }
 
-export function PracticePage({ game }) {
+export function PracticePage({ game, algoId }) {
   const stats = loadStats()
   const current = GAMES.find((g) => g[0] === game)
   return (
@@ -59,9 +62,27 @@ export function PracticePage({ game }) {
         </div>
       </div>
       {!current && <PracticeCards stats={stats} />}
+      {!current && (
+        <div className="grid-3">
+          <a className="algo-card" href="#/practice/quiz">
+            <span className="card-icon">
+              <Icon name="spark" size={18} />
+            </span>
+            <h3>{GAMES[3][1]}</h3>
+            <p>{GAMES[3][2]}</p>
+            <div className="foot">
+              <span className="subtle">New in v10 · adapts its difficulty to you</span>
+              <span className="go">
+                Start <Icon name="arrow" size={12} />
+              </span>
+            </div>
+          </a>
+        </div>
+      )}
       {game === 'predict' && <PredictPicker />}
       {game === 'guess' && <GuessGame />}
       {game === 'fits' && <FitsGame />}
+      {game === 'quiz' && <QuizGame key={algoId || 'any'} algoId={algoId} />}
     </div>
   )
 }

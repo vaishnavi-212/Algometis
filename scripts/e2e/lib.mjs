@@ -61,6 +61,13 @@ export const PAGES = [
   ['practice-fits', '#/practice/fits'],
 ]
 
+/** v10 pages (no baseline to compare with; screenshotted and walked through). */
+export const NEW_PAGES = [
+  ['coach', '#/coach'],
+  ['practice-quiz', '#/practice/quiz'],
+  ['teacher', '#/teacher'],
+]
+
 /** Make pages deterministic: seeded Math.random, no animations/transitions, chosen theme mode. */
 export async function prepareContext(browser, { width, mode, reducedMotion = 'reduce' }) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1, reducedMotion })
@@ -76,6 +83,8 @@ export async function prepareContext(browser, { width, mode, reducedMotion = 're
     try {
       localStorage.setItem('algometis.look.v6', JSON.stringify({ palette: 'aurora', type: 'clean', mode }))
       localStorage.setItem('algometis.studentId', 's_e2etest1')
+      // v10: the first-visit tour is tested on its own (walkthrough); screenshots compare pages without it
+      localStorage.setItem('algometis.tourDone', '1')
     } catch {}
   }, { mode })
   return ctx

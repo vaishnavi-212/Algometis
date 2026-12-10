@@ -8,7 +8,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { loadPlaywright, startServer, prepareContext, settle, arg, ROOT, PAGES } from './lib.mjs'
+import { loadPlaywright, startServer, prepareContext, settle, arg, ROOT, PAGES, NEW_PAGES } from './lib.mjs'
 
 const { chromium } = loadPlaywright()
 const dir = path.resolve(arg('--dir', ROOT))
@@ -141,14 +141,89 @@ await step('theme switching', async () => {
 })
 
 // 6. extra flows (filled in by later versions)
-const EXTRA_FLOWS = []
+const hasV10 = fs.existsSync(path.join(dir, 'src', 'pages', 'CoachPage.jsx'))
+const EXTRA_FLOWS = !hasV10
+  ? []
+  : [
+      // v10: the Mentor runs through the Supervisor stream; the result card shows the multi-agent trace
+      ['v10 mentor: live multi-agent trace (Supervisor → Solve)', async () => {
+        await go('#/mentor')
+        const reset = page.getByRole('button', { name: 'New problem' })
+        if (await reset.count()) await reset.click()
+        await page.locator('.gallery button').first().click()
+        await page.waitForFunction(() => !document.querySelector('.working'), null, { timeout: 30000 })
+        if (!(await page.locator('.trace-node', { hasText: 'Supervisor' }).count())) throw new Error('no Supervisor node in the trace')
+        if (!(await page.locator('.trace .kind.handoff').count())) throw new Error('no handoff item in the trace')
+      }],
+      ['v10 mentor: a quiz request is routed to the Quiz agent', async () => {
+        await go('#/mentor')
+        const reset = page.getByRole('button', { name: 'New problem' })
+        if (await reset.count()) await reset.click()
+        await page.locator('.chat-input textarea').fill('Quiz me on binary search')
+        await page.getByRole('button', { name: 'Send', exact: true }).click()
+        await page.getByRole('link', { name: 'Take the quiz' }).waitFor({ timeout: 15000 })
+      }],
+      ['v10 code review: the agent steps tab', async () => {
+        await go('#/code-review')
+        await page.getByRole('button', { name: /Analyze my code/ }).click()
+        await page.getByText('Analysis ready').waitFor({ timeout: 15000 })
+        await page.getByRole('button', { name: 'Agent steps', exact: true }).click()
+        const steps = await page.locator('.agent-strip strong').allInnerTexts()
+        if (!steps.includes('detect_algorithm') || !steps.includes('explain_for_student')) throw new Error(`steps: ${steps.join(',')}`)
+        await page.getByText('verified against the tool results').waitFor({ timeout: 3000 })
+      }],
+      ['v10 quiz: three verified questions, answered', async () => {
+        await go('#/practice/quiz')
+        await page.getByRole('button', { name: 'Start the quiz' }).click()
+        await page.getByText(/answer keys verified/).waitFor({ timeout: 15000 })
+        for (let i = 0; i < 3; i++) {
+          await page.locator('.quiz-opt:not([disabled])').first().click()
+          await page.locator('.banner.ok, .banner.warn').first().waitFor({ timeout: 5000 })
+          const next = page.getByRole('button', { name: 'Next question' })
+          if (await next.count()) await next.click()
+        }
+        await page.getByText(/of 3 correct/).waitFor({ timeout: 5000 })
+      }],
+      ['v10 coach: build and revise a plan after the quiz', async () => {
+        await go('#/coach')
+        await page.locator('#coach-goal').fill('graphs')
+        await page.getByRole('button', { name: /Build my plan|Revise my plan/ }).click()
+        await page.locator('.coach-plan li').first().waitFor({ timeout: 15000 })
+        await page.getByRole('button', { name: 'Revise my plan' }).click()
+        await page.getByText(/Revision 2/).waitFor({ timeout: 15000 })
+        if (!(await page.getByText(/due now|in \d+ days?/).count())) throw new Error('no spaced review shown after the quiz')
+      }],
+      ['v10 teacher: overview and a class question (local admin)', async () => {
+        await go('#/teacher')
+        await page.getByRole('button', { name: 'Ask the Teacher agent' }).click()
+        await page.locator('.banner.info').first().waitFor({ timeout: 15000 })
+      }],
+      ['v10 tour: shown on the first visit, dismissible, not shown again', async () => {
+        const fresh = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+        const p2 = await fresh.newPage()
+        p2.on('pageerror', (e) => problems.pageErrors.push(`tour :: ${e.message}`))
+        await p2.goto(`${srv.url}/#/`)
+        await p2.getByRole('dialog', { name: 'Welcome to AlgoMetis' }).waitFor({ timeout: 5000 })
+        for (let i = 0; i < 3; i++) await p2.getByRole('button', { name: 'Next' }).click()
+        await p2.getByRole('button', { name: 'Done' }).click()
+        await p2.reload()
+        await p2.waitForTimeout(500)
+        if (await p2.locator('.tour').count()) throw new Error('the tour came back after Done')
+        await p2.evaluate(() => localStorage.removeItem('algometis.tourDone'))
+        await p2.reload()
+        await p2.locator('.tour').waitFor({ timeout: 5000 })
+        await p2.keyboard.press('Escape')
+        if (await p2.locator('.tour').count()) throw new Error('Escape did not close the tour')
+        await fresh.close()
+      }],
+    ]
 for (const [name, fn] of EXTRA_FLOWS) await step(name, () => fn({ page, go, srv }))
 
 // 7. seeded random clicks over every page
 await step(`${clicks} random clicks`, async () => {
   let s = 1234
   const rnd = () => ((s = (s * 1103515245 + 12345) % 2147483648) / 2147483648)
-  const pages = [...PAGES.map(([, h]) => h), '#/practice/guess']
+  const pages = [...PAGES.map(([, h]) => h), '#/practice/guess', ...(hasV10 ? NEW_PAGES.map(([, h]) => h) : [])]
   let done = 0
   await go(pages[0])
   while (done < clicks) {
@@ -171,7 +246,7 @@ const axeSrc = axePath && fs.existsSync(axePath) ? fs.readFileSync(axePath, 'utf
 // axe is injected as an inline script, which our CSP (correctly) blocks: scan in a CSP-bypassing context.
 const a11yCtx = await browser.newContext({ viewport: { width: 1280, height: 900 }, bypassCSP: true })
 const a11yPage = await a11yCtx.newPage()
-for (const [name, hash] of [...PAGES, ['practice-guess', '#/practice/guess']]) {
+for (const [name, hash] of [...PAGES, ['practice-guess', '#/practice/guess'], ...(hasV10 ? NEW_PAGES : [])]) {
   const page = a11yPage
   await page.goto(`${srv.url}/${hash}`)
   await settle(page)

@@ -69,3 +69,38 @@ Everything above is kept. Version 9 adds, without removing any page, route, endp
 - Reports: `ENGINEERING_REPORT.md`, `TEST_REPORT.md`, `CHANGELOG.md`, `docs/v9-audit.md`, `docs/bench/`, `docs/e2e/`.
 
 The Code Review accuracy and safety boundaries above still apply: submitted C is never compiled or executed.
+
+## Version 10.0.0: agentic expansion (added)
+
+Everything above is kept. Version 10 turns AlgoMetis into a multi-agent system. The full guide for
+grading is [`docs/AGENTS.md`](docs/AGENTS.md).
+
+- **Eight cooperating agents.** Each one chooses its own tool calls in a loop, uses memory, has a verifier and writes a visible trace:
+  - Supervisor
+  - Solve (12-node graph)
+  - Tutor
+  - Code Review
+  - Faithfulness critic
+  - Coach
+  - Quiz
+  - Teacher (admin)
+- **Code Review.** The five-stage pipeline above is now the offline path and the response baseline of
+  the Code Review agent (`server/agents/codeReviewAgent.js`). That agent chooses among 7 tools and
+  explains with a verified explanation. Every field listed above is still returned; `agentReview`,
+  `trace`, `runId` and `usage` are added. Milestone 6 above (LLM-assisted explanations with
+  deterministic verification) is done.
+- **Human in the loop.** The Solve `clarify` interrupt and the Supervisor's `ask_student`. Paused conversations survive restarts (`server/storage/`, `node:sqlite` or JSON).
+- **New algorithms.** A\* and edit distance (22 in total).
+- **Safety.**
+  - Prompt-injection defence: student text is delimited data, tool allowlists are enforced in code, and tool arguments are schema-validated.
+  - Signed student ids.
+  - `ADMIN_TOKEN`.
+  - Token and cost accounting with per-run budgets.
+  - Persisted run traces.
+- **Evaluation.** `npm run eval`: 70 cases, 70/70 in mock mode. The branch 3 baseline scored 44/52 on its cases.
+- **CI.** Node 20 and 22 on Ubuntu, Node 22 on Windows.
+- **UI.** Live agent progress on AI Mentor, `#/coach`, `#/practice/quiz`, the Code Review "Agent steps" tab, `#/teacher` and a first-visit tour.
+
+Still not done (unchanged recommendations):
+- C code is never compiled or executed, so milestones 2–4 above remain recommendations.
+- No AST parser was added, because it would need a new dependency.
