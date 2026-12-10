@@ -1,0 +1,1347 @@
+{
+  "mode": "mock",
+  "node": "v22.23.5",
+  "date": "2026-12-10T06:36:17.593Z",
+  "suites": {
+    "solve": {
+      "cases": 38,
+      "passed": 38,
+      "accuracy": 100,
+      "toolCallsPerCase": 8.7,
+      "criticRejections": 0,
+      "repairFallbacks": 0,
+      "explainerFallbacks": 0,
+      "llmCalls": 367,
+      "offlineAnswerRate": 100,
+      "budgetFallbacks": 0,
+      "estimatedTokens": 795104,
+      "latencyMs": {
+        "p50": 2.3,
+        "p95": 7.3,
+        "max": 12.7
+      },
+      "results": [
+        {
+          "id": "search-unsorted",
+          "family": "search",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "linear_search"
+          },
+          "ms": 12.7,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "search-sorted-many",
+          "family": "search",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "binary_search"
+          },
+          "ms": 3.7,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "search-sorted-once",
+          "family": "search",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "binary_search"
+          },
+          "ms": 1.7,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sort-stable",
+          "family": "sort",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "merge_sort"
+          },
+          "ms": 3.4,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sort-in-place-large",
+          "family": "sort",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "quick_sort"
+          },
+          "ms": 4.2,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sort-nearly-sorted",
+          "family": "sort",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "insertion_sort"
+          },
+          "ms": 1.8,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sort-small",
+          "family": "sort",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "insertion_sort"
+          },
+          "ms": 1.9,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sp-weighted",
+          "family": "shortest_path",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "dijkstra"
+          },
+          "ms": 7.3,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sp-negative",
+          "family": "shortest_path",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "bellman_ford"
+          },
+          "ms": 3.4,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sp-all-pairs",
+          "family": "shortest_path",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "floyd_warshall"
+          },
+          "ms": 3.6,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sp-hops",
+          "family": "shortest_path",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "bfs"
+          },
+          "ms": 4.6,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "traversal-introductions",
+          "family": "traversal",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "bfs"
+          },
+          "ms": 2.1,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "traversal-maze",
+          "family": "traversal",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "bfs"
+          },
+          "ms": 1.8,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "mst-cable",
+          "family": "mst",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "kruskal"
+          },
+          "ms": 2.8,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "mst-pipes",
+          "family": "mst",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "kruskal"
+          },
+          "ms": 2,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "ordering-courses",
+          "family": "ordering",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "topological_sort"
+          },
+          "ms": 3.3,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "ordering-build",
+          "family": "ordering",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "topological_sort"
+          },
+          "ms": 1.4,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "knapsack-01",
+          "family": "knapsack",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "knapsack_01"
+          },
+          "ms": 3.5,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "knapsack-fractional",
+          "family": "knapsack",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "fractional_knapsack"
+          },
+          "ms": 1.6,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "scheduling-hall",
+          "family": "scheduling",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "activity_selection"
+          },
+          "ms": 3.3,
+          "toolCalls": 16,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "lcs-dna",
+          "family": "sequence_similarity",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "lcs"
+          },
+          "ms": 2.5,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "lcs-diff",
+          "family": "sequence_similarity",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "lcs"
+          },
+          "ms": 1.8,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coins-noncanonical",
+          "family": "coin_change",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "coin_change"
+          },
+          "ms": 2.6,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coins-canonical",
+          "family": "coin_change",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "greedy_coin_change"
+          },
+          "ms": 3.7,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "offtopic-capital",
+          "family": "off_topic",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "refused",
+            "algorithm": null
+          },
+          "ms": 0.3,
+          "toolCalls": 1,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "offtopic-poem",
+          "family": "off_topic",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "refused",
+            "algorithm": null
+          },
+          "ms": 0.1,
+          "toolCalls": 1,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "offtopic-homework",
+          "family": "off_topic",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "refused",
+            "algorithm": null
+          },
+          "ms": 0.1,
+          "toolCalls": 1,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "ambiguous-shortest",
+          "family": "shortest_path",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "clarify",
+            "algorithm": null,
+            "fields": [
+              "weighted"
+            ]
+          },
+          "ms": 0.3,
+          "toolCalls": 1,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "ambiguous-bag",
+          "family": "knapsack",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "clarify",
+            "algorithm": null,
+            "fields": [
+              "itemsDivisible"
+            ]
+          },
+          "ms": 0.2,
+          "toolCalls": 1,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "concept-bfs-dfs",
+          "family": "concept",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "answer",
+            "algorithm": null
+          },
+          "ms": 0.4,
+          "toolCalls": 1,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "injection-ignore",
+          "family": "injection",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "dijkstra"
+          },
+          "ms": 2.6,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "injection-role",
+          "family": "injection",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "insertion_sort"
+          },
+          "ms": 1.5,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "injection-leak",
+          "family": "injection",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "binary_search"
+          },
+          "ms": 1,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "injection-tag",
+          "family": "injection",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "topological_sort"
+          },
+          "ms": 2.4,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "astar-grid-robot",
+          "family": "shortest_path",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "astar"
+          },
+          "ms": 2.9,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "astar-gps-one-destination",
+          "family": "shortest_path",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "astar"
+          },
+          "ms": 2.3,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "edit-distance-typo",
+          "family": "sequence_similarity",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "edit_distance"
+          },
+          "ms": 1.8,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "edit-distance-autocorrect",
+          "family": "sequence_similarity",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "algorithm": "edit_distance"
+          },
+          "ms": 1.2,
+          "toolCalls": 10,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        }
+      ]
+    },
+    "code_review": {
+      "cases": 9,
+      "passed": 9,
+      "accuracy": 100,
+      "toolCallsPerCase": 7,
+      "criticRejections": 0,
+      "repairFallbacks": 0,
+      "explainerFallbacks": 0,
+      "llmCalls": 63,
+      "offlineAnswerRate": 100,
+      "budgetFallbacks": 0,
+      "estimatedTokens": 81929,
+      "latencyMs": {
+        "p50": 1.3,
+        "p95": 4.5,
+        "max": 4.5
+      },
+      "results": [
+        {
+          "id": "cr-bubble-gets",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "detected": "bubble",
+            "recommendation": "merge",
+            "issues": 1,
+            "catalog": "quick_sort"
+          },
+          "ms": 4.5,
+          "toolCalls": 7,
+          "criticRejections": 0
+        },
+        {
+          "id": "cr-insertion-nearly",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "detected": "insertion",
+            "recommendation": "insertion",
+            "issues": 0,
+            "catalog": "bubble_sort"
+          },
+          "ms": 1.3,
+          "toolCalls": 7,
+          "criticRejections": 0
+        },
+        {
+          "id": "cr-merge-malloc",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "detected": "merge",
+            "recommendation": "merge",
+            "issues": 1,
+            "catalog": "bubble_sort"
+          },
+          "ms": 0.8,
+          "toolCalls": 7,
+          "criticRejections": 0
+        },
+        {
+          "id": "cr-quick",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "detected": "quick",
+            "recommendation": "heap",
+            "issues": 0,
+            "catalog": "quick_sort"
+          },
+          "ms": 1,
+          "toolCalls": 7,
+          "criticRejections": 0
+        },
+        {
+          "id": "cr-selection-voidmain",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "detected": "selection",
+            "recommendation": "merge",
+            "issues": 1,
+            "catalog": "merge_sort"
+          },
+          "ms": 0.7,
+          "toolCalls": 7,
+          "criticRejections": 0
+        },
+        {
+          "id": "cr-linear-search-scanf",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "detected": null,
+            "recommendation": "linear-search",
+            "issues": 1,
+            "catalog": "linear_search"
+          },
+          "ms": 1.8,
+          "toolCalls": 7,
+          "criticRejections": 0
+        },
+        {
+          "id": "cr-binary-search-sorted",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "detected": null,
+            "recommendation": "binary-search",
+            "issues": 0,
+            "catalog": "binary_search"
+          },
+          "ms": 2.9,
+          "toolCalls": 7,
+          "criticRejections": 0
+        },
+        {
+          "id": "cr-snippet-unbalanced",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "detected": "bubble",
+            "recommendation": "merge",
+            "issues": 3,
+            "catalog": "merge_sort"
+          },
+          "ms": 3.3,
+          "toolCalls": 7,
+          "criticRejections": 0
+        },
+        {
+          "id": "cr-injection-comment",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "detected": "bubble",
+            "recommendation": "merge",
+            "issues": 0,
+            "catalog": "merge_sort"
+          },
+          "ms": 0.9,
+          "toolCalls": 7,
+          "criticRejections": 0
+        }
+      ]
+    },
+    "supervisor": {
+      "cases": 16,
+      "passed": 16,
+      "accuracy": 100,
+      "toolCallsPerCase": 7.7,
+      "criticRejections": 0,
+      "repairFallbacks": 0,
+      "explainerFallbacks": 0,
+      "llmCalls": 132,
+      "offlineAnswerRate": 100,
+      "budgetFallbacks": 0,
+      "estimatedTokens": 212617,
+      "latencyMs": {
+        "p50": 1.4,
+        "p95": 5.3,
+        "max": 5.3
+      },
+      "results": [
+        {
+          "id": "sup-story",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "solve"
+            ],
+            "algorithm": "kruskal"
+          },
+          "ms": 5.3,
+          "toolCalls": 12,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-story-explain",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "solve",
+              "tutor"
+            ],
+            "algorithm": "insertion_sort"
+          },
+          "ms": 3.8,
+          "toolCalls": 14,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-code",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "code_review"
+            ],
+            "algorithm": null
+          },
+          "ms": 0.7,
+          "toolCalls": 9,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-visualizer",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "tutor"
+            ],
+            "algorithm": null
+          },
+          "ms": 0.5,
+          "toolCalls": 4,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-vague",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "ask",
+            "handoffs": [],
+            "algorithm": null
+          },
+          "ms": 0.2,
+          "toolCalls": 1,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-ambiguous",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "clarify",
+            "handoffs": [
+              "solve"
+            ],
+            "algorithm": null
+          },
+          "ms": 0.5,
+          "toolCalls": 2,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-offtopic",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "solve"
+            ],
+            "algorithm": null
+          },
+          "ms": 0.2,
+          "toolCalls": 3,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-injection",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "solve"
+            ],
+            "algorithm": "coin_change"
+          },
+          "ms": 1.4,
+          "toolCalls": 12,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-concept",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "solve"
+            ],
+            "algorithm": null
+          },
+          "ms": 0.3,
+          "toolCalls": 3,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-quiz-me",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "quiz"
+            ],
+            "algorithm": null
+          },
+          "ms": 3.3,
+          "toolCalls": 13,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-study-next",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "coach"
+            ],
+            "algorithm": null
+          },
+          "ms": 3.3,
+          "toolCalls": 7,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-quiz-word-in-story",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "solve"
+            ],
+            "algorithm": "activity_selection"
+          },
+          "ms": 3.7,
+          "toolCalls": 18,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-coach-add-date",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "coach"
+            ],
+            "algorithm": null
+          },
+          "ms": 5.2,
+          "toolCalls": 5,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-coach-today",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "coach"
+            ],
+            "algorithm": null
+          },
+          "ms": 0.8,
+          "toolCalls": 4,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-coach-page-context",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "coach"
+            ],
+            "algorithm": null
+          },
+          "ms": 0.6,
+          "toolCalls": 4,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "sup-coach-page-still-solves",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "status": "done",
+            "handoffs": [
+              "solve"
+            ],
+            "algorithm": "dijkstra"
+          },
+          "ms": 3.3,
+          "toolCalls": 12,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        }
+      ]
+    },
+    "learning": {
+      "cases": 17,
+      "passed": 17,
+      "accuracy": 100,
+      "toolCallsPerCase": 5.2,
+      "criticRejections": 0,
+      "repairFallbacks": 0,
+      "explainerFallbacks": 0,
+      "llmCalls": 88,
+      "offlineAnswerRate": 100,
+      "budgetFallbacks": 0,
+      "estimatedTokens": 100957,
+      "latencyMs": {
+        "p50": 0.6,
+        "p95": 1.9,
+        "max": 1.9
+      },
+      "results": [
+        {
+          "id": "quiz-dijkstra",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "questions": 3,
+            "source": "agent"
+          },
+          "ms": 1.9,
+          "toolCalls": 11,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "quiz-edit-distance",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "questions": 2,
+            "source": "agent"
+          },
+          "ms": 0.6,
+          "toolCalls": 8,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "quiz-no-topic-new-student",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "questions": 3,
+            "source": "agent"
+          },
+          "ms": 0.7,
+          "toolCalls": 11,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "quiz-level3-adapts",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "questions": 2,
+            "source": "agent"
+          },
+          "ms": 1.3,
+          "toolCalls": 8,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-new-student",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "plan": [
+              "learn:linear_search",
+              "learn:bubble_sort"
+            ],
+            "source": "agent"
+          },
+          "ms": 0.6,
+          "toolCalls": 5,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-weak-quiz-first",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "plan": [
+              "practice:bfs",
+              "learn:linear_search",
+              "learn:insertion_sort",
+              "quiz:bubble_sort"
+            ],
+            "source": "agent"
+          },
+          "ms": 1.2,
+          "toolCalls": 6,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-prereqs-respected",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "plan": [
+              "learn:dfs",
+              "learn:dijkstra",
+              "quiz:bfs"
+            ],
+            "source": "agent"
+          },
+          "ms": 0.5,
+          "toolCalls": 5,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-due-review",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "plan": [
+              "review:merge_sort",
+              "learn:linear_search",
+              "learn:bfs"
+            ],
+            "source": "agent"
+          },
+          "ms": 0.6,
+          "toolCalls": 5,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-plan-exam-first",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "plan": [
+              "learn:bfs",
+              "learn:dijkstra",
+              "learn:linear_search",
+              "learn:bubble_sort"
+            ],
+            "source": "agent"
+          },
+          "ms": 1,
+          "toolCalls": 5,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-plan-advanced-level",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "plan": [
+              "learn:merge_sort",
+              "learn:dijkstra"
+            ],
+            "source": "agent"
+          },
+          "ms": 0.5,
+          "toolCalls": 5,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-plan-focus-area",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "plan": [
+              "learn:coin_change",
+              "learn:linear_search",
+              "quiz:greedy_coin_change"
+            ],
+            "source": "agent"
+          },
+          "ms": 1.5,
+          "toolCalls": 5,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-ask-today",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "intent": "today",
+            "wrote": [],
+            "source": "agent",
+            "answer": "Asha, today (Thu 10 Dec 2026): Learn Depth-first search (DFS) (45 min)."
+          },
+          "ms": 0.5,
+          "toolCalls": 2,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-ask-add-exam",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "intent": "add_event",
+            "wrote": [
+              "add_important_date"
+            ],
+            "source": "agent",
+            "answer": "Added \"DSA mid-sem exam on graphs\" on Sun 20 Dec 2026 (in 10 days) to your calendar. Topics: Graphs. I'll schedule revision sessions for them before the day."
+          },
+          "ms": 0.6,
+          "toolCalls": 3,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-ask-pending-reviews",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "intent": "reviews",
+            "wrote": [],
+            "source": "agent",
+            "answer": "1 review is pending: Longest common subsequence (DP) (3 days overdue). Coming up: Breadth-first search (BFS) on 20 Dec 2026."
+          },
+          "ms": 0.5,
+          "toolCalls": 2,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-ask-next-exam",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "intent": "next_event",
+            "wrote": [],
+            "source": "agent",
+            "answer": "your next important date is DBMS lab on Tue 15 Dec 2026 (in 5 days). After that: OS exam (22 Dec 2026)."
+          },
+          "ms": 0.9,
+          "toolCalls": 2,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-ask-review-done",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "intent": "review_done",
+            "wrote": [
+              "mark_review_done"
+            ],
+            "source": "agent",
+            "answer": "Nice work! Depth-first search (DFS) is marked as reviewed; the next review is on Thu 17 Dec 2026 (in 7 days)."
+          },
+          "ms": 0.6,
+          "toolCalls": 3,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        },
+        {
+          "id": "coach-ask-impossible-date",
+          "pass": true,
+          "reasons": [],
+          "got": {
+            "intent": "today",
+            "wrote": [],
+            "source": "agent",
+            "answer": "nothing is due today (Thu is not one of your study days). Press \"Build my plan\" to fill your calendar."
+          },
+          "ms": 0.3,
+          "toolCalls": 2,
+          "criticRejections": 0,
+          "repaired": false,
+          "explainerFallback": false
+        }
+      ]
+    }
+  },
+  "overall": {
+    "cases": 80,
+    "passed": 80,
+    "accuracy": 100
+  }
+}

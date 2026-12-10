@@ -65,7 +65,6 @@ export const PAGES = [
 export const NEW_PAGES = [
   ['coach', '#/coach'],
   ['practice-quiz', '#/practice/quiz'],
-  ['teacher', '#/teacher'],
 ]
 
 /** Make pages deterministic: seeded Math.random, no animations/transitions, chosen theme mode. */

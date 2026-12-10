@@ -3,6 +3,66 @@
 Every result below is the real output of a command run on this branch (Linux, Node v22.23.5,
 offline mock mode, no API keys).
 
+## Version 11.0.0
+
+Every result below is the real output of a command run on 10 December 2026 (Linux, Node v22.23.5,
+offline mock mode, no API keys). "v10" means `main` at `29ae601` (the merge of PR #5).
+
+| Check | Command | v10 | v11 |
+|---|---|---|---|
+| Unit + integration tests | `npm test` | 185 / 185 | **212 / 212 pass**, 0 fail (3 Teacher tests removed, 30 added) |
+| Build | `npm run build` | ok | ok: `dist/app.js` 459 KB, `app.css` 68 KB minified; Brotli 121 KB / 11.7 KB |
+| Inventory | `npm run check:inventory` | 0 removed | **0 removed**: files 78 → 174, routes 9 → 11, nav links 5 → 6, API endpoints 9 → 26, npm scripts 6 → 12, CSS selectors 534 → 627, tests 45 → 212 (baseline v8) |
+| Agent evals (mock) | `npm run eval` | 70 / 70 | **80 / 80** (solve 38/38, code_review 9/9, supervisor 16/16, learning 17/17); report `evals/results/v11.json` |
+| Browser walkthrough | `npm run e2e:walkthrough` | 89 / 89 | **90 / 90 steps ok**, 0 CSP violations, 0 page errors, 0 console errors, 0 error boundaries; built-in accessibility checks: 0 issues on 14 pages (axe-core was not run this time) |
+| Screenshots vs v10 | `npm run e2e:screenshots -- --base <v10 checkout>` | — | **66 / 66 identical below the navigation bar**; 44/66 identical as whole pages. The other 22 differ only in the 1440 px nav bar, at x 719–773, where the Teacher link was. Report: `docs/e2e/screenshots-v11.json` |
+| Benchmarks vs v10 | `node scripts/bench/run.mjs --compare <v10 checkout> --seconds 3` | — | see below; `docs/bench/v11.json` |
+
+The inventory baseline is v8, and the Teacher feature did not exist then, so removing it does not count
+against the check. Its removal is tested: the routes answer 404, and there is no page and no link.
+
+### New test files in v11
+- `tests/v11-calendar.test.mjs` (9): day arithmetic and validation (leap years, month/year edges); date parsing as students write dates (17 cases); preferences and important-date validation; the schedule (study days only, capacity, exam revision strictly before the exam, a category exam revises only known or planned topics); the month view (Monday-first grid, pending reviews, next event); streak and progress; `.ics` structure, escaping and CRLF.
+- `tests/v11-coach.test.mjs` (12):
+  - plan mode: exam first with prerequisites; level and the verifier; the offline agent using `get_calendar` with dated sessions;
+  - ask mode: 9 intents and title extraction; the verifier (invented dates, invented writes); add, remove and review done; the offline agent end to end; anonymous students cannot write;
+  - an LLM that keeps lying is rejected and the code answer used;
+  - Supervisor routing; the HTTP endpoints end to end; 17 validation 400s.
+- `tests/v11-supabase.test.mjs` (9), against a local stand-in for Supabase's REST API (`tests/fake-postgrest.mjs`):
+  - the profile round-trip, loaded per student and never created by a read;
+  - two instances sharing students, with unsaved local changes winning;
+  - the freshness window and the cache cap;
+  - checkpoints and traces (Infinity kept, prune);
+  - an outage gives 503 and does not overwrite the student;
+  - two app servers sharing calendars and resuming each other's clarify conversation;
+  - misconfiguration is an error; config names;
+  - new `sb_secret_` keys on `apikey` only, legacy keys also as Bearer;
+  - the migration script (including a `__proto__` id that must be skipped).
+
+**Not tested against a real Supabase project.** The sandbox could not reach supabase.co, so the backend
+was tested against the stand-in, which implements the subset of PostgREST it uses: `eq.`/`in.` filters,
+`select`, `order`, `limit`, `offset`, upsert with `on_conflict`, `DELETE`, and the `apikey` and
+`Authorization` rules. Run `npm start` with `STORAGE=supabase` once against your project. The start-up
+log says whether the tables were found and the key works.
+
+### Benchmarks v10 → v11 (requests per second; 20 clients, 3 s per endpoint, servers alternated)
+
+| Endpoint | v10 | v11 |
+|---|---|---|
+| `GET /api/health` | 18,992 | 23,066 |
+| `GET /api/catalog` | 15,344 | 16,412 |
+| `GET /` | 21,912 | 24,397 |
+| `GET /app.js` (br) | 11,835 | 12,170 |
+| `POST /api/rescore` | 1,132 | 1,143 |
+| `POST /api/agent/solve` | 296 | 315 |
+| `POST /api/agent/tutor` | 1,201 | 962 |
+| `POST /api/agent/analyze-code` | 857 | 956 |
+
+The tutor row is noise. Two repeat runs of that endpoint alone (5 s each) gave v10 1,323 vs v11 973,
+then v10 1,006 vs v11 1,202. Its code did not change. On this shared 2-CPU machine, differences below
+about 25% are not meaningful. v11 adds no work to these endpoints except a no-op profile check per
+request with the local storage backends.
+
 ## Version 9.0.0
 
 | Check | Command | Result |

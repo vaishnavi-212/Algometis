@@ -48,9 +48,11 @@ Instead of manually searching for solutions, students can describe problems in n
 | 💻 | **C Code Review** | Analyses C programs using static analysis and complexity heuristics. |
 | 🎮 | **Practice Arena** | Interactive challenges to strengthen algorithmic thinking. |
 | 🧠 | **Student Memory** | Maintains learning context for personalized interactions. |
-| 🧭 | **Coach agent** (v10) | Plans your next topics with spaced reviews and revises the plan as your results change. |
+| 🧭 | **Coach agent** (v10, v11) | Plans your next topics with spaced reviews around your exams and study days, and answers your questions about your schedule. |
+| 📅 | **Study calendar** (v11) | Month view of your important dates, study sessions and reviews; mark them done; export to Google/Apple Calendar (.ics). |
+| 👤 | **Personal profile** (v11) | Your goal, level, focus areas, study days and hours, with progress by category and a study streak. |
 | 📝 | **Quiz agent** (v10) | Quizzes built from real algorithm runs; every answer key is verified before you see it. |
-| 🏫 | **Teacher agent** (v10) | Class-level questions over aggregate, anonymous data (admin only). |
+| ☁️ | **Free hosted database** (v11) | Optional Supabase (Postgres) storage, shared by every server instance. |
 
 ## Preview
 
@@ -196,12 +198,12 @@ Provider routing supports configurable selection, failover and offline rule-base
 algometis/
 ├── server/
 │   ├── agent/          # Agent orchestration and tools
-│   ├── agents/         # v10 agents: registry, Supervisor, Code Review, Faithfulness, Coach, Quiz, Teacher, safety, budgets
+│   ├── agents/         # v10 agents: registry, Supervisor, Code Review, Faithfulness, Coach (v11: calendar, ask mode), Quiz, safety, budgets
 │   ├── http/           # HTTP layer: routing, validation, security, rate limits, static files (v9)
 │   ├── llm/            # Provider adapters and routing
 │   ├── memory/         # Student memory
 │   ├── security/       # Signed student ids and the admin token (v10)
-│   ├── storage/        # node:sqlite or JSON: profiles, checkpoints, run traces (v10)
+│   ├── storage/        # node:sqlite, JSON or Supabase (v11): profiles, checkpoints, run traces
 │   └── index.js        # Backend server
 │
 ├── shared/
@@ -209,13 +211,15 @@ algometis/
 │   ├── registry.js     # Algorithm registry
 │   ├── schemas.js      # Input validation
 │   ├── scoring.js      # Recommendation scoring
-│   └── evidence.js     # Execution evidence
+│   ├── evidence.js     # Execution evidence
+│   └── calendar.js     # v11: dates, preferences, study schedule, month view, .ics export
 │
 ├── src/
 │   ├── components/     # Reusable UI components
 │   ├── pages/          # Application pages
 │   ├── visualizer/     # Visualization engine
 │   ├── practice/       # Learning games
+│   ├── coach/          # v11: calendar, important-date form, profile card, Ask your Coach
 │   └── App.jsx
 │
 ├── tests/              # Automated test suites
@@ -225,6 +229,7 @@ algometis/
 │   ├── bench/          # Load + micro benchmarks (v9)
 │   ├── compare/        # Generator comparison against a baseline checkout (v9)
 │   ├── e2e/            # Browser walkthrough and screenshot comparison (v9, Playwright as a tool)
+│   ├── db/             # v11: copy local profiles into Supabase (npm run db:migrate)
 │   └── check-inventory.mjs  # "Improve, never remove" check (v9)
 ├── docs/               # Screenshots and documentation
 ├── .env.example
@@ -325,7 +330,7 @@ curl -s localhost:8787/api/metrics          # local clients only
 
 ## Version 10: Agentic expansion
 
-Version 10 turns AlgoMetis into a team of **eight cooperating agents**. Each one chooses its own tool
+Version 10 turns AlgoMetis into a team of cooperating agents (seven since v11, which removed the Teacher agent). Each one chooses its own tool
 calls in a loop, uses memory, checks its output with a verifier, writes a visible trace and runs within
 budgets. Everything still works offline. The grading guide is [`docs/AGENTS.md`](docs/AGENTS.md); see
 also [`CHANGELOG.md`](CHANGELOG.md) and [`TEST_REPORT.md`](TEST_REPORT.md).
@@ -339,17 +344,15 @@ also [`CHANGELOG.md`](CHANGELOG.md) and [`TEST_REPORT.md`](TEST_REPORT.md).
 | **Faithfulness critic** | Checks that Solve's input matches your story | issues must quote the story |
 | **Coach** | Your learning plan with spaced reviews, revised as you go | plan checked: catalog ids, prerequisites |
 | **Quiz** | Questions from real algorithm runs; adapts to you | every answer key recomputed |
-| **Teacher** (admin) | Class-level questions over anonymous aggregates | every number checked; groups under 3 hidden |
 
 What you can try:
 - **AI Mentor** shows the agents working live.
 - **Code Review** has an *Agent steps* tab.
 - **Practice → Quiz** (`#/practice/quiz`) and **Coach** (`#/coach`) work together.
-- **Teacher** (`#/teacher`) is for admins.
 - A short tour appears on your first visit.
 
 ```bash
-npm run eval              # 70 agent cases, deterministic offline (70/70)
+npm run eval              # 80 agent cases since v11, deterministic offline (80/80)
 npm run eval -- --live    # the same cases on real providers (needs keys in .env)
 curl -N -X POST localhost:8787/api/agent/stream -H 'content-type: application/json' \
   -d '{"message":"Cheapest way from A to C: A-B 2, B-C 3, A-C 9 minutes"}'   # live agent events (SSE)
@@ -359,9 +362,26 @@ curl -s localhost:8787/api/agents   # the agent registry: tools, budgets, memory
 New settings are documented in `.env.example`:
 - `STORAGE` (`auto`, `sqlite` or `json`);
 - `ID_SECRET` (signed student ids);
-- `ADMIN_TOKEN` (metrics, run traces, Teacher);
+- `ADMIN_TOKEN` (metrics, run traces);
 - `FAITHFULNESS_CRITIC`;
 - per-run budgets and `LLM_PRICES`.
+
+## Version 11: A personal study space
+
+Version 11 makes AlgoMetis fully student-focused: the Teacher agent, its page and its API are removed, and
+the Coach page becomes the student's own study space. Nothing else was removed (`npm run check:inventory`),
+and every other page looks exactly as in v10 (66/66 screenshots identical below the navigation bar).
+Details: [`CHANGELOG.md`](CHANGELOG.md), [`TEST_REPORT.md`](TEST_REPORT.md), [`ENGINEERING_REPORT.md`](ENGINEERING_REPORT.md).
+
+| What | How it works |
+|---|---|
+| **Your profile** | Name, goal, level (beginner, intermediate, advanced), focus areas, study days, hours a week, session length and code language. Progress by category, quiz accuracy and a study streak. |
+| **Important dates** | Exams, assignment deadlines, interviews, contests. Give topics ("Graphs", "Dijkstra") and the Coach puts them first and schedules revision before the day. |
+| **Calendar** | A month view of important dates, dated study sessions (the plan spread over your study days) and spaced reviews. Tick sessions off, mark reviews done or move them to tomorrow, export everything as an `.ics` file. |
+| **Ask your Coach** | Ask anything: "what should I do today?", "which reviews are pending?", "add my OS exam on 22 Dec", "how am I doing?". Calendar questions go to the Coach, which uses calendar tools and a verifier (no invented dates, no claimed changes it did not make); algorithm questions go to the other agents. |
+| **Free hosted database** | `STORAGE=supabase` keeps everything in a free Supabase Postgres database, so several server instances share the same students. Setup: run `docs/supabase-schema.sql`, then set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (see `.env.example`). `npm run db:migrate` copies existing local profiles. |
+
+Your preferred code language also becomes the visualizer's default.
 
 ## Roadmap
 

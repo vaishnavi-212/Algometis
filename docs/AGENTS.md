@@ -1,9 +1,10 @@
 # AlgoMetis agents (v10): a guide for grading
 
-AlgoMetis is an algorithms tutor built as a **multi-agent system**. Eight agents cooperate:
+AlgoMetis is an algorithms tutor built as a **multi-agent system**. Seven agents cooperate:
 a **Supervisor** routes each student message to the specialists **Solve**, **Tutor**, **Code Review**,
-**Coach** and **Quiz**. A **Faithfulness critic** reviews Solve's work. A **Teacher** agent answers
-class-level questions for admins.
+**Coach** and **Quiz**, and a **Faithfulness critic** reviews Solve's work. Since v11 the app is for
+students only: the v10 Teacher agent was removed, and the Coach also answers the student's own questions
+about their calendar, reviews, important dates and progress.
 
 Every agent:
 
@@ -26,7 +27,6 @@ All numbers in this document come from commands that were run. See *Evaluation* 
 ```mermaid
 flowchart TB
     student([Student]) -->|message, story, C code| sup
-    teacher([Teacher / admin]) -->|class question + ADMIN_TOKEN| tch
 
     subgraph orchestration[Orchestration]
         sup{{"Supervisor agent<br/>tools: handoff_to · ask_student · finish"}}
@@ -58,16 +58,14 @@ flowchart TB
 
     tutor["Tutor agent<br/>get_step · find_steps · jump_to_step · run_with_custom_input · get_algorithm_info"]
     cr["Code Review agent<br/>detect_algorithm · analyze_complexity · find_unsafe_patterns · variable_memory_report<br/>recommend_better_algorithm · link_to_visualizer · explain_for_student"]
-    coach["Coach agent<br/>get_profile · search_catalog · get_prerequisites · get_quiz_history · schedule_review · save_plan"]
+    coach["Coach agent<br/>plan: get_profile · search_catalog · get_prerequisites · get_quiz_history · get_calendar · schedule_review · save_plan<br/>ask (v11): get_profile · get_calendar · add_important_date · remove_important_date · mark_review_done · answer_student"]
     quiz["Quiz agent<br/>get_quiz_history · make_question · write_wording · verify_question · publish_quiz"]
-    tch["Teacher agent<br/>class_overview · topic_stats · weakest_topics · common_code_issues · answer_teacher"]
 
     quiz -->|results, reviews| ltm
     coach <-->|plan, reviews| ltm
     solve <-->|studied, recommendations| ltm
     tutor -->|struggles| ltm
     cr <-->|past reviews, recurring mistakes| ltm
-    tch -->|"aggregate, anonymous (k ≥ 3)"| ltm
 
     ltm[("Long-term memory<br/>student profiles: server/memory/store.js<br/>server/storage (node:sqlite or JSON)")]
     ckpt[("Checkpoints and run traces<br/>server/storage: paused conversations survive restarts")]
@@ -101,9 +99,9 @@ flowchart TB
 | LLM router | `server/llm/router.js`, `providers.js`, `mock.js` | Failover across free providers, with cool-downs on rate limits. Running calls are shortened to the request deadline. Falls back to the offline rule-based stand-ins (`mock.js`) when no provider can answer. |
 | Metering and budgets | `server/agents/budget.js` | Per-run and per-agent usage: calls, tokens (estimated and labelled so in mock mode), cost and fallbacks. A budget that runs out degrades the run to the offline path instead of failing it. |
 | Safety | `server/agents/safety.js` | `DATA_RULE` in every prompt; `delimit()` and `neutralize()` wrap student text so closing tags cannot break out; `validateArgs()` checks tool arguments. |
-| Storage | `server/storage/` | `node:sqlite` when available, with a JSON fallback (`STORAGE=json`). Holds profiles, graph checkpoints, run traces, quiz answer keys and teacher snapshots. |
+| Storage | `server/storage/` | `node:sqlite` when available, with a JSON fallback (`STORAGE=json`). Holds profiles, graph checkpoints, run traces and quiz answer keys. v11: `STORAGE=supabase` keeps them in a hosted Postgres database shared by every server instance. |
 | Signed student ids | `server/security/ids.js` | HMAC-signed ids (`ID_SECRET`). Old unsigned ids are upgraded transparently on first use. |
-| Admin | `server/security/admin.js` | `ADMIN_TOKEN` protects metrics, run traces, provider details and the Teacher agent. With no token set, only local clients count as admin. |
+| Admin | `server/security/admin.js` | `ADMIN_TOKEN` protects metrics, run traces and provider details. With no token set, only local clients count as admin. |
 
 ---
 
@@ -218,29 +216,66 @@ are listed in section 4.
 - **Offline path.** `compare_with_story` plus a fixed rule: flag real (non-example) input that leaves out most of the story's numbers.
 - **Eval.** `tests/v10-faithfulness.test.mjs` (6 tests); runs inside every `solve` eval case.
 
-### 2.6 Coach agent (learning path)
+### 2.6 Coach agent (learning path, calendar and "Ask your Coach")
+
+The Coach has two modes, both tool loops with a verifier and an offline path.
+
+**Plan mode** (`POST /api/agent/coach`, the "Build my plan" button):
 
 - **Role.** Plans what one student should do next (review, practise, learn, quiz) with spaced
-  repetition, and revises the plan as quiz results, studied topics and struggles change.
-- **Files.**
-  - `server/agents/coach.js` and `server/agents/spaced.js` (intervals 1, 3, 7, 14, 30 days)
-  - `POST /api/agent/coach`, `GET /api/coach/plan/:id`
-  - the `#/coach` page
-- **Tools.** `get_profile`, `search_catalog`, `get_prerequisites`, `get_quiz_history`, `schedule_review`, `save_plan`.
-- **Short-term memory.** The tool results of this planning run.
-- **Long-term memory.** In the student profile:
-  - `profile.plan` (with a revision number and what changed);
-  - `profile.reviews` (due dates);
-  - quiz history, studied topics, struggles and code-review mistakes.
+  repetition, and revises the plan as quiz results, studied topics and struggles change. v11 makes it
+  personal: it reads the student's preferences (goal, level, focus areas) and important dates. Topics
+  of an exam in the next 21 days come first, together with their missing prerequisites. The plan is
+  then spread over the student's study days as dated sessions (`shared/calendar.js`), and revision
+  sessions for exam topics are placed before the exam.
+- **Tools.** `get_profile`, `search_catalog`, `get_prerequisites`, `get_quiz_history`, `get_calendar` (v11), `schedule_review`, `save_plan`.
 - **Verifier.** `save_plan` is checked in code:
   - catalog ids only, no duplicates, 1–6 items;
   - prerequisites before the topics that depend on them;
-  - reviews only of topics already met.
-  
+  - reviews only of topics already met. v11: topics the student's level lets us assume count as met
+    (an advanced student is not sent back to beginner topics).
+
   One more try, then the rule-based plan.
+- **Offline path.** A deterministic plan in this order: due reviews, exam topics, weak quiz topics, tutor struggles, then the next topics whose prerequisites are met, at the student's level and in their focus area.
+
+**Ask mode** (v11; `POST /api/agent/coach` with `question`, and the Supervisor's `handoff_to(coach)` for calendar questions):
+
+- **Role.** Answers the student's own questions: what to do today or this week, pending reviews, the
+  next exam, progress. It can also change the calendar on request: add or remove an important date,
+  or mark a review done.
+- **Tools.** `get_profile`, `get_calendar`, `add_important_date`, `remove_important_date`, `mark_review_done`, `answer_student`.
+- **Verifier.** `answer_student` is checked in code:
+  - every date the answer mentions must appear in a tool result (or be today or tomorrow);
+  - the answer may only say something was added, removed or marked if a tool really did it.
+
+  One more try, then an answer composed by code from the tool results. A test runs an LLM that keeps
+  inventing a date and a write; the Coach rejects it and answers from the calendar.
+- **Offline path.** Intent rules (today, week, reviews, next exam, progress, add or remove a date,
+  review done), using the same tools. Dates are understood as students write them ("20 Dec",
+  "next Monday", "in 2 weeks", "05/01/2027").
+
+**Both modes:**
+
+- **Files.**
+  - `server/agents/coach.js` and `server/agents/spaced.js` (intervals 1, 3, 7, 14, 30 days)
+  - `shared/calendar.js` (dates, preferences, schedule, month view, `.ics`)
+  - API: `POST /api/agent/coach`, `GET /api/coach/plan/:id`, `GET /api/coach/calendar/:id`, `GET /api/coach/ics/:id`, `POST /api/coach/events|reviews|sessions/:id`, `POST /api/profile/:id/prefs`
+  - the `#/coach` page (`src/pages/CoachPage.jsx`, `src/coach/`)
+- **Short-term memory.** The tool results of this run.
+- **Long-term memory.** In the student profile:
+  - `profile.plan` (with a revision number and what changed);
+  - `profile.reviews` (due dates);
+  - `profile.prefs`, `profile.events` (important dates) and `profile.done` (sessions done), all v11;
+  - quiz history, studied topics, struggles and code-review mistakes.
+- **Human in the loop.** The student edits their profile and dates. The plan is a proposal they can
+  revise at any time, and the Coach writes to the calendar only when asked.
 - **Budgets.** 12 turns, 14 calls, 40k tokens, 30 s.
-- **Offline path.** A deterministic plan in this order: due reviews, weak quiz topics, tutor struggles, then the next topics whose prerequisites are met.
-- **Eval.** 4 `learning` cases, **4/4**: new student, weak quiz topic first, prerequisites respected, due review.
+- **Eval.** 13 `learning` cases, **13/13**:
+  - plan mode: new student, weak quiz topic first, prerequisites respected, due review, exam first,
+    advanced level, focus area;
+  - ask mode: today, add an exam, pending reviews, next exam, review done, an impossible date.
+
+  Plus 3 `supervisor` routing cases.
 
 ### 2.7 Quiz agent
 
@@ -263,25 +298,6 @@ are listed in section 4.
 - **Budgets.** 24 turns, 26 calls, 60k tokens, 45 s.
 - **Offline path.** A fixed plan over the same tools: history → make → template wording → verify → publish.
 - **Eval.** 4 `learning` cases, **4/4**: Dijkstra, edit distance, a new student with no topic, and a level-3 student.
-
-### 2.8 Teacher agent (admin only)
-
-- **Role.** Answers class-level questions ("which topic is the class weakest in?") over **aggregate,
-  anonymous** data, using query tools only.
-- **Files.**
-  - `server/agents/teacher.js`
-  - `POST /api/agent/teacher`, `GET /api/teacher/overview` (both need the admin token)
-  - `#/teacher`
-- **Tools.** `class_overview`, `topic_stats`, `weakest_topics`, `common_code_issues`, `answer_teacher`.
-- **Short-term memory.** The tool results of this question.
-- **Long-term memory.** The previous answer's snapshot (`teacher:last`), so the agent can report changes.
-- **Verifier.**
-  - Every number in the answer must appear in a tool result.
-  - No student ids reach the agent.
-  - Groups under 3 students are suppressed **before** any tool sees them (k-anonymity, `MIN_GROUP = 3`).
-- **Budgets.** 8 turns, 9 calls, 24k tokens, 30 s.
-- **Offline path.** A fixed query plan (overview → weakest topics → code issues) and an answer composed from those results.
-- **Eval.** 3 `learning` cases, **3/3**: weakest topic, a small class suppressed, and an injection attempt.
 
 ---
 
@@ -368,23 +384,26 @@ release, because no keys were configured.
 |---|---|---|---|
 | solve | Solve (+ Faithfulness inside) | 29/34 (85.3%) | **38/38**; the same 34 cases: 34/34 |
 | code_review | Code Review | 6/9 (66.7%) | **9/9** |
-| supervisor | Supervisor → specialists | 9/9 | **12/12**; the same 9 cases: 9/9 |
-| learning | Coach, Quiz, Teacher | — (new) | **11/11** |
-| **overall** | | **44/52 (84.6%)** | **70/70** |
+| supervisor | Supervisor → specialists | 9/9 | **16/16** (v11 adds 4 Coach-routing cases); the same 9 cases: 9/9 |
+| learning | Coach (plan and ask mode), Quiz | — (new) | **17/17** (v11; the 3 Teacher cases were removed with the agent) |
+| **overall** | | **44/52 (84.6%)** | **80/80** (v11; v10 had 70/70 with the Teacher cases) |
 
 Caveat: the solve and code-review fixes were found *by* eval cases, so part of the gain is in-sample.
 The A\*, edit-distance, learning and routing cases were written before the code that passes them.
 
-Tests: `npm test` runs 185 tests, all passing (see `TEST_REPORT.md`). The agent-specific files are:
+Tests: `npm test` runs 212 tests in v11, all passing (see `TEST_REPORT.md`). The agent-specific files are:
 
 | File | Tests |
 |---|---|
 | `tests/v10-agents.test.mjs` | 17 |
 | `tests/v10-code-review-agent.test.mjs` | 14 |
 | `tests/v10-faithfulness.test.mjs` | 6 |
-| `tests/v10-learning-agents.test.mjs` | 17 |
+| `tests/v10-learning-agents.test.mjs` | 14 (v11: the 3 Teacher tests were removed with the agent) |
 | `tests/v10-injection.test.mjs` | 10 |
 | `tests/v10-ui.test.mjs` | 5 |
+| `tests/v11-coach.test.mjs` | 12 |
+| `tests/v11-calendar.test.mjs` | 9 |
+| `tests/v11-supabase.test.mjs` | 9 |
 
 ---
 
@@ -397,7 +416,6 @@ npm ci && npm run build && npm start      # http://127.0.0.1:8787, no keys neede
 - **AI Mentor** (`#/mentor`): pick an example and watch "Live agent progress". Then open "How I decided" for the full multi-agent trace. Try "Quiz me on binary search" to see the Supervisor route to the Quiz agent.
 - **Code Review** (`#/code-review`): press *Analyze my code* and open the **Agent steps** tab.
 - **Practice → Quiz** (`#/practice/quiz`): three verified questions. Then open **Coach** (`#/coach`) and press *Revise my plan*: the plan reacts to the quiz.
-- **Teacher** (`#/teacher`): works for local clients, or with `ADMIN_TOKEN` from any host.
 - **APIs**:
   - `GET /api/agents` lists the registry.
   - `curl -N -X POST localhost:8787/api/agent/stream -H 'content-type: application/json' -d '{"message":"Cheapest way from A to C: A-B 2, B-C 3, A-C 9 minutes"}'` shows the SSE stream.

@@ -56,7 +56,7 @@ g.addNode('faithfulness', faithfulnessNode)
  .addConditionalEdges('faithfulness', (s) => (s.faithfulness?.verdict === 'revise' && !s.faithfulness.answered ? 'executor' : 'critic'))
 ```
 
-The other branch 4 agents (Code Review, Coach, Quiz, Teacher) are single ReAct loops
+The other branch 4 agents (Code Review, Coach, Quiz; the Teacher agent was removed in v11) are single ReAct loops
 (`runToolLoop`), the equivalent of LangGraph's prebuilt `createReactAgent` with a tool allowlist and
 a finishing tool whose result is checked by a deterministic verifier.
 

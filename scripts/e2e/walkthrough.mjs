@@ -193,10 +193,34 @@ const EXTRA_FLOWS = !hasV10
         await page.getByText(/Revision 2/).waitFor({ timeout: 15000 })
         if (!(await page.getByText(/due now|in \d+ days?/).count())) throw new Error('no spaced review shown after the quiz')
       }],
-      ['v10 teacher: overview and a class question (local admin)', async () => {
+      ['v11 coach: profile, important date, calendar, review and Ask your Coach', async () => {
+        await go('#/coach')
+        await page.locator('.cal-day.today').waitFor({ timeout: 10000 })
+        await page.locator('.profile-card').getByRole('button', { name: 'Edit' }).click()
+        await page.locator('#pf-name').fill('Walkthrough')
+        await page.getByRole('button', { name: 'Save profile' }).click()
+        await page.getByText('Walkthrough’s learning plan').waitFor({ timeout: 10000 })
+        await page.getByRole('button', { name: '+ Important date' }).click()
+        await page.locator('#ev-title').fill('E2E exam')
+        await page.getByRole('button', { name: 'Graphs' }).first().click()
+        await page.getByRole('button', { name: 'Add to calendar' }).click()
+        await page.locator('.cal-pill.ev-exam', { hasText: 'E2E exam' }).first().waitFor({ timeout: 10000 })
+        await page.getByRole('button', { name: 'Revise my plan' }).click()
+        await page.locator('.cal-pill.session').first().waitFor({ timeout: 15000 })
+        await page.getByRole('button', { name: 'Next month' }).click()
+        await page.getByRole('button', { name: 'Today', exact: true }).click()
+        await page.getByRole('button', { name: 'When is my next exam?' }).click()
+        await page.locator('.ask-log .bubble.agent', { hasText: 'E2E exam' }).waitFor({ timeout: 15000 })
+        const ics = await page.evaluate(async () => (await fetch(document.querySelector('a[download="algometis-calendar.ics"]').getAttribute('href'))).text())
+        if (!ics.includes('SUMMARY:Exam: E2E exam')) throw new Error('the .ics export lacks the exam')
+        await page.getByRole('button', { name: 'Remove E2E exam' }).first().click().catch(async () => {
+          await page.locator('.cal-pill.ev-exam', { hasText: 'E2E exam' }).first().click()
+          await page.getByRole('button', { name: 'Remove E2E exam' }).first().click()
+        })
+      }],
+      ['v11 no Teacher page: #/teacher shows the home page and no Teacher link', async () => {
         await go('#/teacher')
-        await page.getByRole('button', { name: 'Ask the Teacher agent' }).click()
-        await page.locator('.banner.info').first().waitFor({ timeout: 15000 })
+        if (await page.getByRole('link', { name: 'Teacher' }).count()) throw new Error('a Teacher link is still shown')
       }],
       ['v10 tour: shown on the first visit, dismissible, not shown again', async () => {
         const fresh = await browser.newContext({ viewport: { width: 1280, height: 900 } })

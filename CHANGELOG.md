@@ -1,5 +1,55 @@
 # Changelog
 
+## 11.0.0: a personal study space
+
+AlgoMetis is now for students only. The Teacher agent is removed; everything else from v8 to v10 is
+kept (`npm run check:inventory`: 0 items removed). Every page except the Coach page looks exactly as in
+v10: 66/66 screenshots are identical below the navigation bar, and the only change above it is the
+Teacher link that is gone.
+
+### Removed
+- **Teacher agent**, its page (`#/teacher`), its API (`POST /api/agent/teacher`, `GET /api/teacher/overview`), its navigation link, tests and eval cases. Files deleted: `server/agents/teacher.js`, `src/pages/TeacherPage.jsx`.
+- The admin-token helpers in the browser, which only the Teacher page used. `ADMIN_TOKEN` still protects metrics, run traces and provider details on the server.
+
+### The Coach page, now the student's study space
+- **Personal profile.** Name, goal, level, focus areas, study days, hours a week, session length and code language. Shows progress by category, quiz accuracy and a study streak. `POST /api/profile/:id/prefs`; `GET /api/profile/:id` also returns `prefs` and `progress`.
+- **Important dates.** Exams, assignments, interviews, contests, study days and other dates, each with optional topics (a category or single algorithms) and a note. Add, edit and remove them from the calendar, or by asking the Coach. `POST /api/coach/events/:id`.
+- **Calendar.** A month view (Monday first) with important dates, dated study sessions and spaced reviews:
+  - tick a session off (`POST /api/coach/sessions/:id`; it also records the topic as studied);
+  - mark a review done, or move it to tomorrow (`POST /api/coach/reviews/:id`);
+  - `GET /api/coach/calendar/:id` serves the view; `GET /api/coach/ics/:id` exports everything as an `.ics` file for Google Calendar, Apple Calendar or Outlook.
+- **Today strip.** Today's sessions (tick them off here too), pending reviews, the streak and the next important date.
+- **Ask your Coach.** A chat on the Coach page through the Supervisor. Calendar questions go to the Coach; algorithm questions and problems go to Solve, Tutor or Quiz.
+- Your preferred code language becomes the default in the visualizer and the Predict game.
+
+### Agents
+- **Coach, plan mode.** Uses the student's preferences and important dates:
+  - topics of an exam in the next 21 days come first, with their missing prerequisites;
+  - an advanced student is not sent back to beginner topics;
+  - focus areas break ties;
+  - new tool `get_calendar`; the result includes `schedule` (dated sessions).
+- **Coach, ask mode (new).**
+  - Tools: `get_profile`, `get_calendar`, `add_important_date`, `remove_important_date`, `mark_review_done`, `answer_student`.
+  - Verifier: every date in the answer must come from a tool result, and nothing may be claimed as added, removed or marked unless a tool did it.
+  - Offline: intent rules over the same tools. Dates are understood as students write them ("20 Dec", "next Monday", "in 2 weeks", "05/01/2027").
+- **Supervisor.** Routes calendar, review, date and progress questions to the Coach. On the Coach page, non-algorithm questions go to the Coach too; a real problem still goes to Solve.
+
+### Storage
+- **`STORAGE=supabase`: a free hosted Postgres database** (Supabase), reached over its REST API with Node's `fetch`, so no new dependency.
+  - Profiles are loaded one student at a time and re-read after `PROFILE_CACHE_MS` (default 2 s), so several server instances share the same students.
+  - Paused conversations, quiz answer keys and run traces are shared too.
+  - Unsaved local changes win over a re-read.
+  - When the database is down, requests get a clear 503 and nothing is overwritten.
+- Setup files: `docs/supabase-schema.sql` (tables, row level security on with no policies) and `npm run db:migrate` (copies local profiles into Supabase).
+- Supports Supabase's new secret keys (`SUPABASE_SECRET_KEY=sb_secret_…`, sent on the `apikey` header only) and the legacy `service_role` key (`SUPABASE_SERVICE_KEY`).
+
+### Tests and evals
+- Tests: 185 → 212.
+  - New: `v11-calendar` (9), `v11-coach` (12), `v11-supabase` (9, against a local PostgREST stand-in).
+  - Removed: 3 Teacher tests.
+- Evals: 80/80. New: 9 Coach cases in `learning`, 4 Coach-routing cases in `supervisor`; the 3 Teacher cases were removed.
+- Browser walkthrough: 90/90 steps, including the v11 Coach flow, with 0 CSP violations, 0 page errors and 0 console errors.
+
 ## 10.0.0: agentic expansion
 
 Every v8 and v9 page, route, endpoint, CSS rule, npm script and test is still there

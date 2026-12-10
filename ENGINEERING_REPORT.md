@@ -138,3 +138,38 @@ Before = `26079f5` (v9 final), after = `7a945a0` (v10). Raw data: `docs/bench/v1
 
 The other endpoints changed between −9 % and +26 % (health +19 %, `/app.js` +26 %, `/` −8 %, rescore −9 %).
 These numbers are reported as measured; no cause was investigated for them.
+
+## Version 11: a personal study space
+
+Each item is marked *Verified* (a test or measurement shows it), *Implemented* (built, with tests for its
+contract) or *Recommended* (not done). Test and benchmark output is in `TEST_REPORT.md`.
+
+| Area | Change | Status |
+|---|---|---|
+| Scope | The Teacher agent, page, API, link, tests and eval cases are removed; AlgoMetis is for students only. Nothing else was removed (inventory 0 removed), and the other pages are unchanged (66/66 screenshots identical below the nav). | Verified |
+| Calendar logic | `shared/calendar.js`: day arithmetic on UTC midnights with the student's local "today" (sent by the browser, checked to be within ±2 days of the server's date), date parsing, preference normalisation, important dates, the study schedule, the month view, streak and progress, `.ics` export. Pure functions with no clock. | Verified (`tests/v11-calendar.test.mjs`) |
+| Coach, plan mode | Personal: exam topics in the next 21 days first (with prerequisites), level-assumed topics accepted by the verifier, focus areas, `get_calendar`, dated schedule in the response | Verified (tests, 7 eval cases) |
+| Coach, ask mode | New tool loop with calendar tools and a verifier: dates must come from tool results, and no claimed writes without a tool; offline intent rules | Verified (tests incl. a lying LLM, 6 eval cases) |
+| Supervisor | Calendar, review, date and progress questions go to the Coach; Coach-page context; problems still go to Solve | Verified (4 eval cases, tests) |
+| API | `POST /api/profile/:id/prefs`, `GET /api/coach/calendar/:id`, `GET /api/coach/ics/:id`, `POST /api/coach/events/:id`, `/reviews/:id`, `/sessions/:id`; `GET /api/profile/:id` adds `prefs` and `progress`; `POST /api/agent/coach` accepts `question`. All validated (17 tested 400s); anonymous students cannot write. | Verified |
+| UI | Coach page: today strip, pending reviews (done / tomorrow), important dates, month calendar with day panel and date form, profile card, Ask your Coach; preferred code language in the visualizer. Existing components and design tokens only, in all palettes and light mode. | Verified (walkthrough 90/90, screenshots) |
+| Storage | `STORAGE=supabase`: hosted Postgres over PostgREST with `fetch` and no dependency. Lazy per-student profiles with a freshness window; unsaved local changes win; shared checkpoints, quiz keys and traces; outage → 503 with no overwrite; `docs/supabase-schema.sql` (RLS on, no policies); `npm run db:migrate`; new secret keys on `apikey` only | Verified against a local PostgREST stand-in; **not run against a real Supabase project** |
+
+### Design notes
+- **Why Supabase over REST, not a Postgres driver.** The server has zero runtime dependencies, and a driver (`pg`) would be the first. PostgREST over HTTPS needs only `fetch`, works from any free host, and Supabase's free tier is enough for a class.
+- **Consistency across instances.** Each profile is one row, and the last write wins per student. With `PROFILE_CACHE_MS=2000`, an instance re-reads a student at most every 2 s. Two devices of the same student changing the same profile within that window on different instances can lose one change. This is acceptable for one student's own data, and it is fixed properly by the 11.1 item below.
+- **Rate limits stay per process.** Several instances behind a load balancer each keep their own token buckets, so the effective limit multiplies by the number of instances.
+
+### Limitations
+- Not tested against a real Supabase project (see `TEST_REPORT.md`).
+- Live-provider evals were still not run; no keys were configured.
+- The Coach plans whole sessions. It does not split topics into time slots within a day, and it does not read external calendars.
+
+### Recommended for 11.1
+1. **Optimistic concurrency for profile rows.** Save with `updated_at=eq.<last read>`; on a conflict, re-read and re-apply the change. This removes the lost-update window between instances.
+2. **Notifications.** A daily summary (today's sessions, reviews due, exams this week): Web Push, or email through a free provider. Also a reminder N days before an important date.
+3. **Accounts across devices.** Sign in (Supabase Auth, free) so a student's calendar follows them from laptop to phone. Today the profile is tied to one browser's signed id.
+4. **Calendar sync in.** Import an `.ics` URL (a college timetable or exam schedule) as important dates, in addition to the export.
+5. **Weekly review agent step.** Each week the Coach compares planned and done sessions, adjusts the study load (hours a week) and reports what moved.
+6. **Shared rate limits.** Keep token buckets in the database (or Redis) when running several instances.
+7. **Live evals.** Run `npm run eval -- --live` with free keys and record per-provider accuracy, including the new Coach ask cases.

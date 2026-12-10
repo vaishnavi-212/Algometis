@@ -104,3 +104,24 @@ grading is [`docs/AGENTS.md`](docs/AGENTS.md).
 Still not done (unchanged recommendations):
 - C code is never compiled or executed, so milestones 2–4 above remain recommendations.
 - No AST parser was added, because it would need a new dependency.
+
+## Version 11.0.0: a personal study space (added)
+
+- **Student-only.** The Teacher agent, page and API from v10 are removed. The other six v10 agents are kept, with the Supervisor routing to five specialists and the Faithfulness critic reviewing Solve. Seven agents in all.
+- **Coach page = the student's study space:**
+  - today strip;
+  - pending reviews (done / tomorrow);
+  - important dates;
+  - month calendar with dated study sessions, reviews and dates, plus `.ics` export;
+  - profile: goal, level, focus areas, study days and hours, session length, code language, progress by category, streak;
+  - Ask your Coach.
+- **Coach agent:**
+  - plan mode reads preferences and important dates (exam topics first, level, focus);
+  - new ask mode answers questions about the student's calendar and can add or remove dates and mark reviews done, with a verifier on every answer.
+- **Storage:** optional free hosted Postgres (Supabase) shared by every server instance: `STORAGE=supabase`, `docs/supabase-schema.sql`, `npm run db:migrate`.
+- **Checks:**
+  - 212 tests;
+  - evals 80/80;
+  - browser walkthrough 90/90;
+  - inventory 0 removed;
+  - other pages unchanged (66/66 screenshots identical below the nav).

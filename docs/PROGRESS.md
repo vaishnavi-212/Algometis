@@ -1,5 +1,10 @@
 # Progress log (v9 + v10)
 
+> **v11 (10 December 2026):** the Teacher agent was removed (student-only app), and the Coach page
+> became the student's study space: profile, important dates, calendar, reviews, Ask your Coach.
+> Optional Supabase storage was added. See `CHANGELOG.md` 11.0.0. The log below is the v9/v10 build
+> history and mentions the Teacher agent as it was then.
+
 - **Baseline commit (v8, `main`):** `b111fb04fd2fcb4229b32340b1bb5717b3223b04` (`b111fb0 docs: revamp README with architecture and project overview`)
 - Pre-flight (2026-12-09): working tree clean, `main` == `origin/main`, remote `origin` present. `gh auth status` reports the token as invalid in this cloud session, but `gh api` works with push/admin permission, so PRs are opened through `gh api` (REST) instead of `gh pr create`.
 

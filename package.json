@@ -1,6 +1,6 @@
 {
   "name": "algometis",
-  "version": "10.0.0",
+  "version": "11.0.0",
   "description": "AlgoMetis: agentic algorithm tutor, interactive visualizers, practice games, and student C-code review.",
   "type": "module",
   "private": true,
@@ -19,7 +19,8 @@
     "compare:generators": "node scripts/compare/generators.mjs",
     "e2e:walkthrough": "node scripts/e2e/walkthrough.mjs",
     "e2e:screenshots": "node scripts/e2e/screenshots.mjs",
-    "eval": "node evals/run.mjs"
+    "eval": "node evals/run.mjs",
+    "db:migrate": "node scripts/db/migrate-to-supabase.mjs"
   },
   "dependencies": {
     "react": "19.2.8",
