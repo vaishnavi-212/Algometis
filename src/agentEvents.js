@@ -35,6 +35,8 @@ export function fromSupervisor(r) {
   if (r.status === 'clarify' || r.status === 'ask') return { status: 'clarify', message: r.message, trace: r.trace, threadId: r.threadId }
   const solve = r.results?.solve
   const onlySolve = solve && (r.handoffs || []).every((h) => h.agent === 'solve')
-  if (onlySolve) return { ...solve, trace: r.trace, threadId: r.threadId, runId: r.runId, handoffs: r.handoffs }
-  return { ...(solve || {}), status: solve?.status === 'done' && solve.recommendation ? 'done' : 'answered', message: r.message, trace: r.trace, threadId: r.threadId, runId: r.runId, handoffs: r.handoffs || [] }
+  // v13: the Supervisor's (personalised, grounded) answer and the retrieved items it used
+  const rag = { sources: r.sources || [], retrieval: r.retrieval || null }
+  if (onlySolve) return { ...solve, ...(solve.status === 'done' ? {} : { message: r.message }), personal: solve.status === 'done' ? r.message : null, ...rag, trace: r.trace, threadId: r.threadId, runId: r.runId, handoffs: r.handoffs }
+  return { ...(solve || {}), status: solve?.status === 'done' && solve.recommendation ? 'done' : 'answered', message: r.message, ...rag, trace: r.trace, threadId: r.threadId, runId: r.runId, handoffs: r.handoffs || [] }
 }
