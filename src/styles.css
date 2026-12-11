@@ -1022,3 +1022,31 @@ button.status { background: transparent; cursor: pointer; font: inherit; font-si
   .today-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .cat-row { grid-template-columns: 100px minmax(0, 1fr) 36px; }
 }
+
+/* v13: language selector and rubric scorecard (Code Review) */
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+.language-pill select { appearance:none; -webkit-appearance:none; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; padding-right:14px; background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%); background-position:calc(100% - 5px) 55%,100% 55%; background-size:5px 5px; background-repeat:no-repeat; }
+.language-pill select option { color:#111; }
+.rubric-overall { display:flex; align-items:baseline; gap:6px; margin:6px 0; }
+.rubric-overall b { font:700 44px var(--display, var(--sans)); color:var(--accent-strong); }
+.rubric-overall span { color:var(--ink-3); font:12px var(--mono); }
+.rubric-list { display:flex; flex-direction:column; gap:8px; }
+.rubric-criterion summary { display:grid; grid-template-columns:minmax(150px,1.3fr) minmax(80px,1fr) 42px minmax(120px,1.2fr); align-items:center; gap:12px; cursor:pointer; list-style:none; }
+.rubric-criterion summary::-webkit-details-marker { display:none; }
+.rubric-name { font-weight:600; font-size:13px; }
+.rubric-bar { height:6px; border-radius:6px; background:var(--line); overflow:hidden; }
+.rubric-bar i { display:block; height:100%; background:var(--accent); }
+.rubric-score { font:600 13px var(--mono); text-align:right; }
+.rubric-checks { list-style:none; margin:12px 0 0; padding:0; display:flex; flex-direction:column; gap:10px; }
+.rubric-check { display:grid; grid-template-columns:22px 1fr; gap:8px; }
+.rubric-check-icon { font:700 12px var(--mono); color:var(--ink-3); text-align:center; }
+.rubric-check.good .rubric-check-icon { color:var(--ok); }
+.rubric-check.caution .rubric-check-icon { color:var(--warn); }
+.rubric-check.bad .rubric-check-icon { color:var(--bad); }
+.rubric-check-head { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; font-size:12px; }
+.rubric-evidence { list-style:none; margin:6px 0 0; padding:0; display:flex; flex-direction:column; gap:4px; }
+.rubric-evidence li { display:flex; gap:8px; flex-wrap:wrap; align-items:baseline; font-size:12px; }
+.rubric-evidence code { font:11px var(--mono); color:var(--ink-2); background:var(--bg-2, transparent); border:1px solid var(--line); border-radius:5px; padding:1px 6px; white-space:pre-wrap; word-break:break-all; }
+.rubric-cx { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; }
+.rubric-cx pre { font:11px var(--mono); white-space:pre-wrap; word-break:break-all; max-height:160px; overflow:auto; border:1px solid var(--line); border-radius:7px; padding:8px; margin:4px 0 0; }
+@media (max-width:700px) { .rubric-criterion summary { grid-template-columns:1fr 42px; } .rubric-bar { display:none; } .rubric-criterion summary .confidence { grid-column:1 / -1; } }

@@ -143,7 +143,7 @@ export const api = {
   health: () => request('GET', '/api/health'),
   catalog: () => request('GET', '/api/catalog'),
   solve: (threadId, message) => request('POST', '/api/agent/solve', { threadId, message, studentId: studentId() }),
-  analyzeCode: (question, code) => request('POST', '/api/agent/analyze-code', { question, code, studentId: studentId() }),
+  analyzeCode: (question, code, language) => request('POST', '/api/agent/analyze-code', { question, code, studentId: studentId(), ...(language ? { language } : {}) }),
   rescore: (body) => request('POST', '/api/rescore', body),
   tutor: (body) => request('POST', '/api/agent/tutor', { ...body, studentId: studentId() }),
   profile: () => request('GET', `/api/profile/${studentId()}?today=${localToday()}`),
