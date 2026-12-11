@@ -27,6 +27,10 @@ import { calendarView, progressSummary, normalizePrefs, normalizeEvent, toIcs, a
 import { addEvent, removeEvent, markReviewDone } from '../agents/coach.js'
 import { createSandbox } from '../review/sandbox.js'
 import { clientKey } from './rateLimit.js'
+import { createProcessSandbox } from '../../sandbox/host.mjs'
+import { createGeneratedStore } from '../builder/store.js'
+import { configureCatalog, refreshCatalog, listAlgorithms, getAlgorithmFor, codeFor, runAlgorithm as runCatalogAlgorithm, isBuiltin } from '../algorithms/catalog.js'
+import { identifyNeed } from '../builder/needs.js'
 
 /** Serialises work per key (one conversation thread at a time). */
 export function createKeyedLock() {
@@ -126,6 +130,14 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
     const r = limiter ? limiter.take('execute', clientKey(req, cfg.trustProxy)) : { ok: true }
     return r.ok ? { allowed: true } : { allowed: false, reason: `Execution rate limit reached (sandbox runs are limited per client); try again in ${r.retryAfterSec} s. Static checks are shown.` }
   }
+  // v13: the generated-algorithm catalog and the process sandbox that runs generated code
+  const builderCfg = { enabled: true, timeoutMs: 2000, heapMb: 64, ...(cfg.builder || {}) }
+  const generated = storage?.collection ? createGeneratedStore({ collection: storage.collection('generated_algorithms', { max: 500 }), salt: cfg.idSecret || idSecret || '' }) : null
+  const builderSandbox = builderCfg.enabled ? createProcessSandbox({ heapMb: builderCfg.heapMb }) : null
+  const builderReady = !!(generated && builderSandbox?.available)
+  const builderOff = !builderCfg.enabled ? 'The Algorithm Builder is turned off on this server (ALGORITHM_BUILDER=off).' : !builderSandbox?.available ? 'The Algorithm Builder needs Node’s permission model (Node 20 or newer) to isolate generated code; it is off on this server.' : !generated ? 'No storage for generated algorithms.' : null
+  configureCatalog({ generated, sandbox: builderSandbox, timeoutMs: builderCfg.timeoutMs })
+  const catalogLoaded = refreshCatalog().catch(() => 0)
   /** Persist a run record (best-effort: a storage error never fails the request). No copy is made:
    *  the record is encoded (Infinity-safe, server/storage/codec.js) when the batch is written. */
   const saveRun = (runId, record) => traces?.put(runId, { runId, ...record }).catch(() => {})
@@ -306,6 +318,85 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
 
     // v10: the agent registry (roles, tools, budgets, memory, verifier, offline path) for the UI and docs
     'GET /api/agents': async () => ({ agents: listAgents() }),
+
+    // ---------- v13: the Algorithm Builder and the generated catalog ----------
+    'POST /api/agent/build-algorithm': async ({ body, res }) => {
+      const v = V.validateBuild(body)
+      const studentId = resolveStudent(v.studentId, res)
+      if (!builderReady) return [503, { error: builderOff, status: 'unavailable' }]
+      await catalogLoaded
+      const t0 = Date.now()
+      const usage = []
+      const runId = crypto.randomUUID()
+      const { result } = await runAgent('builder', { request: v.request, name: v.name }, { llm: withDeadline(llm, deadline()), baseLlm: llm, studentId, usage, runBudget: runBudget(), generated, builderSandbox })
+      const usageSummary = summarizeUsage(usage, pricing)
+      saveRun(runId, { kind: 'builder', startedAt: t0, ms: Date.now() - t0, status: result.status, algorithmId: result.algorithm?.id ?? result.existing?.id ?? null, submissions: result.submissions, toolSteps: result.toolSteps, trace: result.trace, usage, usageSummary })
+      return jsonSafe({ ...result, runId, usage: usageSummary })
+    },
+    /** Every algorithm this student may see: the 22 built-ins plus approved (and their own pending) generated ones. */
+    'GET /api/algorithms': async ({ url, res }) => {
+      await catalogLoaded
+      const raw = url.searchParams.get('studentId')
+      const studentId = raw ? resolveStudent(V.validateProfileId(raw), res) : 'anonymous'
+      const all = await listAlgorithms(studentId)
+      return { builder: { available: builderReady, reason: builderOff }, algorithms: all.filter((a) => a.generated) }
+    },
+    /** One generated algorithm with its code panel and the verified sample run (steps for the visualizer). */
+    'GET /api/algorithms/:id': async ({ params, url, res }) => {
+      await catalogLoaded
+      const id = V.validateAlgorithmId(params.id)
+      if (isBuiltin(id)) return [400, { error: 'Built-in algorithms are served by /api/catalog and run in the browser.' }]
+      const raw = url.searchParams.get('studentId')
+      const studentId = raw ? resolveStudent(V.validateProfileId(raw), res) : 'anonymous'
+      const entry = await getAlgorithmFor(id, studentId)
+      if (!entry) throw new HttpError(404, 'algorithm not found')
+      const code = await codeFor(id, studentId)
+      const run = await runCatalogAlgorithm(id, entry.sample, { studentId })
+      return jsonSafe({ algorithm: entry, code, run })
+    },
+    /** Run a generated algorithm on the student's own input (in the process sandbox; 'execute' rate class). */
+    'POST /api/algorithms/:id/run': async ({ params, body, res }) => {
+      await catalogLoaded
+      const id = V.validateAlgorithmId(params.id)
+      const v = V.validateAlgorithmRun(body)
+      const studentId = resolveStudent(v.studentId, res)
+      if (isBuiltin(id)) return [400, { error: 'Built-in algorithms run in the browser.' }]
+      const entry = await getAlgorithmFor(id, studentId)
+      if (!entry) throw new HttpError(404, 'algorithm not found')
+      const run = await runCatalogAlgorithm(id, v.input, { studentId })
+      if (!run.ok) return [400, { error: run.errors.join(' '), errors: run.errors }]
+      return jsonSafe({ algorithm: entry, run })
+    },
+    /** Does this text need an algorithm outside the catalog? (the UI offers the Builder) */
+    'POST /api/algorithms/need': async ({ body }) => {
+      V.requireObject(body)
+      const text = typeof body.text === 'string' ? body.text.slice(0, 4000) : ''
+      return { need: identifyNeed(text), builder: { available: builderReady, reason: builderOff } }
+    },
+    // admin review (human in the loop): pending algorithms become visible to everyone only once approved
+    'GET /api/admin/generated': async ({ req }) => {
+      admin.require(req, 'the generated-algorithm review')
+      const all = generated ? await generated.all() : []
+      return jsonSafe({ algorithms: all.map((r) => ({ id: r.id, name: r.spec.name, category: r.spec.category, status: r.status, createdAt: r.createdAt, reviewedAt: r.reviewedAt || null, reviewNote: r.reviewNote || '', request: r.request, complexity: r.spec.complexity, view: r.spec.view, description: r.spec.description, checks: (r.verification?.checks || []).map((c) => ({ name: c.name, ok: c.ok, detail: c.detail })), source: r.spec.source })) })
+    },
+    'POST /api/admin/generated/:id/approve': async ({ req, params, body }) => {
+      admin.require(req, 'the generated-algorithm review')
+      const id = V.validateAlgorithmId(params.id)
+      const { note } = V.validateReview(body)
+      const rec = generated ? await generated.setStatus(id, 'approved', note) : null
+      if (!rec) throw new HttpError(404, 'algorithm not found')
+      await refreshCatalog()
+      return { id, status: rec.status }
+    },
+    'POST /api/admin/generated/:id/reject': async ({ req, params, body }) => {
+      admin.require(req, 'the generated-algorithm review')
+      const id = V.validateAlgorithmId(params.id)
+      const { note } = V.validateReview(body)
+      const rec = generated ? await generated.setStatus(id, 'rejected', note) : null
+      if (!rec) throw new HttpError(404, 'algorithm not found')
+      await refreshCatalog()
+      return { id, status: rec.status }
+    },
 
     // v10: the Supervisor agent as one JSON response (same run as the stream below)
     'POST /api/agent/supervisor': async ({ body, res }) => {

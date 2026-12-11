@@ -137,6 +137,30 @@ export function openSupabase({ url, key, fetchImpl = globalThis.fetch, timeoutMs
     }
   }
 
+  /**
+   * v13: the generated-algorithm catalog has its own table (supabase/schema.sql), so admins can read
+   * and moderate it in the Supabase dashboard. Same interface as a collection.
+   */
+  const generated = () => {
+    const row = (id, doc) => ({ id: String(id), canonical: String(doc.canonical || ''), status: String(doc.status || 'pending'), created_by: doc.createdBy ? String(doc.createdBy) : null, saved_at: Number(doc.savedAt) || Date.now(), data: enc({ ...doc, key: String(id) }) })
+    return {
+      async get(id) {
+        const rows = await call('GET', `generated_algorithms?id=eq.${q(id)}&select=data`)
+        return dec(rows?.[0]?.data)
+      },
+      async put(id, doc) {
+        await call('POST', 'generated_algorithms?on_conflict=id', { body: row(id, doc), prefer: 'resolution=merge-duplicates,return=minimal' })
+      },
+      async delete(id) {
+        await call('DELETE', `generated_algorithms?id=eq.${q(id)}`)
+      },
+      async list(limit = 200) {
+        const rows = await call('GET', `generated_algorithms?select=data&order=saved_at.desc&limit=${Math.max(1, Math.min(1000, limit))}`)
+        return (rows || []).map((r) => dec(r.data))
+      },
+    }
+  }
+
   /** Check that the tables exist and the key works (called at start-up). */
   async function check() {
     await call('GET', 'profiles?select=id&limit=1')
@@ -144,5 +168,5 @@ export function openSupabase({ url, key, fetchImpl = globalThis.fetch, timeoutMs
     return true
   }
 
-  return { profileBackend, collection, check, stats: () => ({ ...stats }), url: url.replace(/\/+$/, '') }
+  return { profileBackend, collection, generated, check, stats: () => ({ ...stats }), url: url.replace(/\/+$/, '') }
 }

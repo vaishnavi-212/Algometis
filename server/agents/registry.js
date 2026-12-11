@@ -17,11 +17,12 @@ import { runGraderAgent, CODE_GRADER_SYSTEM } from './graderAgent.js'
 import { EXECUTOR_SYSTEM, TUTOR_SYSTEM } from '../agent/prompts.js'
 import { config } from '../config.js'
 import { Budget, meteredLLM } from './budget.js'
-import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, CODE_GRADER_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS, COACH_TOOLS, COACH_ASK_TOOLS, QUIZ_TOOLS } from './allowlists.js'
+import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, CODE_GRADER_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS, COACH_TOOLS, COACH_ASK_TOOLS, QUIZ_TOOLS, BUILDER_TOOLS } from './allowlists.js'
 import { runSupervisor, SUPERVISOR_SYSTEM } from './supervisor.js'
 import { runFaithfulness, FAITHFULNESS_SYSTEM } from './faithfulness.js'
 import { runCoach, runCoachAsk, COACH_SYSTEM } from './coach.js'
 import { runQuiz, QUIZ_SYSTEM } from './quiz.js'
+import { runBuilderAgent, BUILDER_SYSTEM, MAX_SUBMISSIONS } from './builderAgent.js'
 
 let defaultSolveGraph = null
 
@@ -115,6 +116,18 @@ export const AGENTS = {
     verifier: 'Scores come only from score_rubric (code). explain_grade is checked in code: every stated score must be one the rubric gave, the overall score must be stated, no claim that tests ran without a sandbox, no accusation about similarity or AI use, and lower confidence named for non-first-class languages; one revision, then the rule-based explanation.',
     offline: 'A fixed plan (facts → tests or "not run" → similarity → score → explain) in server/llm/mock.js; the explanation is composed from the rubric.',
     run: (task, ctx) => runGraderAgent(task, { llm: ctx.llm, sandbox: ctx.sandbox, fingerprints: ctx.fingerprints, studentId: ctx.studentId, salt: ctx.salt, budget: ctx.budget, executionAllowed: ctx.executionAllowed !== false, executionDeniedReason: ctx.executionDeniedReason }),
+  }),
+  builder: defineAgent({
+    id: 'builder',
+    name: 'Algorithm Builder',
+    role: 'When a problem or a piece of code needs an algorithm outside the 22 verified built-ins (KMP, Union-Find, N-Queens, max flow, tries…), writes it as a structured spec with a step generator, runs it through a verification gate in an isolated process, and stores it as AI-generated and not yet reviewed until an admin approves it.',
+    systemPrompt: BUILDER_SYSTEM,
+    tools: BUILDER_TOOLS,
+    budgets: { maxTurns: 10, maxCalls: 10, maxTokens: 60000, timeMs: 90000 },
+    memory: { shortTerm: 'Gate results of each submission in this run.', longTerm: 'The generated-algorithm catalog (specs, verification results, review status; the creator only as a salted hash).' },
+    verifier: `The verification gate (server/builder/verify.js) in code: restricted-code parser, input schema, step format and view contract, determinism, an independent oracle on random and edge inputs, and complexity growth. ${MAX_SUBMISSIONS} submissions at most (the first and two revisions). report_result is checked against what the tools established.`,
+    offline: 'Hand-written recipes (server/builder/recipes.js) submitted through the same gate; with no recipe, an honest failure that names the closest verified algorithm.',
+    run: (task, ctx) => runBuilderAgent(task, { llm: ctx.llm, generated: ctx.generated, sandbox: ctx.builderSandbox, studentId: ctx.studentId, budget: ctx.budget }),
   }),
   faithfulness: defineAgent({
     id: 'faithfulness',

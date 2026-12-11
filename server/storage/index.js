@@ -98,7 +98,7 @@ function supabaseStorage({ url, key, fetchImpl, profileLimit, checkpointTtlMs, m
   const profiles = createProfileStore('', { limit: profileLimit, log, backend: db.profileBackend, ...(profileCacheMs !== undefined ? { freshMs: profileCacheMs } : {}), ...(now ? { now } : {}) })
   const checkpointer = createCheckpointer(db.collection('checkpoints', { max: 20000 }), { ttlMs: checkpointTtlMs, ...(now ? { now } : {}) })
   const traces = createTraceStore(db.collection('runs', { max: maxRuns }), { log, ...(now ? { now } : {}) })
-  const out = wrap('supabase', profiles, checkpointer, traces, { collection: (name, opts) => db.collection(name, opts), status: () => ({ url: db.url, ...db.stats() }) })
+  const out = wrap('supabase', profiles, checkpointer, traces, { collection: (name, opts) => (name === 'generated_algorithms' ? db.generated() : db.collection(name, opts)), status: () => ({ url: db.url, ...db.stats() }) })
   out.db = db
   out.check = db.check
   return out

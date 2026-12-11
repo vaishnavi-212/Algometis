@@ -19,3 +19,5 @@ export const COACH_ASK_TOOLS = ['get_profile', 'get_calendar', 'add_important_da
 
 /** Which specialists the Supervisor may hand off to. */
 export const SPECIALISTS = ['solve', 'tutor', 'code_review', 'coach', 'quiz']
+// v13: the Algorithm Builder agent (writes a spec, the verification gate runs it in the process sandbox)
+export const BUILDER_TOOLS = ['check_catalog', 'get_step_format', 'submit_spec', 'report_result']

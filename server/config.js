@@ -149,6 +149,8 @@ export function buildConfig(env = process.env) {
     adminToken: String(env.ADMIN_TOKEN || '').trim(),
     // v13: optional self-hosted code sandbox for executed grading (off unless both are set)
     sandbox: { provider: String(env.SANDBOX_PROVIDER || '').trim().toLowerCase(), url: String(env.SANDBOX_URL || '').trim(), token: String(env.SANDBOX_TOKEN || '').trim(), timeoutMs: num(env.SANDBOX_TIMEOUT_MS, 20000, { min: 1000, int: true }) },
+    // v13: the Algorithm Builder (generated code runs only in a permission-restricted child process)
+    builder: { enabled: !/^(0|off|false|no)$/i.test(String(env.ALGORITHM_BUILDER ?? 'on').trim()), timeoutMs: num(env.BUILDER_RUN_TIMEOUT_MS, 2000, { min: 200, max: 10000, int: true }), heapMb: num(env.BUILDER_HEAP_MB, 64, { min: 16, max: 256, int: true }) },
     // v10 per-run budget (all agents of one request together) and optional prices for cost estimates
     runTokenBudget: num(env.RUN_TOKEN_BUDGET, 200000, { min: 1000, int: true }),
     llmPrices: parsePrices(env.LLM_PRICES),

@@ -5,6 +5,9 @@
 import { isLoopback } from './security.js'
 
 export function routeClass(method, pathname) {
+  // v13: the Algorithm Builder and runs of generated code have their own stricter buckets
+  if (method === 'POST' && pathname === '/api/agent/build-algorithm') return 'builder'
+  if (method === 'POST' && /^\/api\/algorithms\/[^/]+\/run$/.test(pathname)) return 'execute'
   if (method === 'POST' && pathname.startsWith('/api/agent/')) return 'agent'
   if (method === 'POST' && pathname === '/api/rescore') return 'rescore'
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') return 'write'

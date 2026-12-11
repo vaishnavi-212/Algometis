@@ -137,6 +137,19 @@ function coachStep(messages, hint) {
   return call('save_plan', { items: hint.proposal })
 }
 
+// v13: the Algorithm Builder. Offline it submits a hand-written recipe (server/builder/recipes.js)
+// through the same verification gate; with no recipe it reports an honest failure.
+function builderStep(hint) {
+  const f = hint.facts || {}
+  const done = new Set(hint.done || [])
+  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${done.size}_${f.submissions || 0}`, name, args }] })
+  if (!done.has('check_catalog')) return call('check_catalog', { name: hint.name })
+  if (f.existing || f.stored) return call('report_result', { status: f.stored ? 'verified' : 'exists', message: hint.composed })
+  if (hint.recipe && !done.has('get_step_format')) return call('get_step_format', { view: hint.recipe.view })
+  if (hint.recipe && (f.submissions || 0) === 0) return call('submit_spec', { spec: hint.recipe })
+  return call('report_result', { status: 'failed', message: hint.composed })
+}
+
 // v11: the Coach answering the student's own questions (intent rules over the calendar tools)
 function coachAskStep(hint) {
   const r = hint.results || {}
@@ -266,6 +279,8 @@ export function createMock() {
           return codeReviewStep(hint)
         case 'code_grader':
           return graderStep(hint)
+        case 'builder':
+          return builderStep(hint)
         case 'faithfulness':
           return faithfulnessStep(hint)
         case 'quiz':
