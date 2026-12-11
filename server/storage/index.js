@@ -42,11 +42,20 @@ export function createStorage({ kind = 'auto', dataDir, profileLimit, checkpoint
 }
 
 function wrap(kind, profiles, checkpointer, traces, extra = {}) {
+  // v13: named document collections (code fingerprints, the generated-algorithm catalog…), created
+  // once per name on the same backend as the checkpoints.
+  const named = new Map()
+  const collection = (name, opts = {}) => {
+    if (!/^[a-z][a-z0-9_]{0,30}$/.test(name)) throw new Error(`invalid collection name "${name}"`)
+    if (!named.has(name)) named.set(name, extra.collection ? extra.collection(name, opts) : createMemoryCollection(opts))
+    return named.get(name)
+  }
   return {
     kind,
     profiles,
     checkpointer,
     traces,
+    collection,
     status: () => ({ kind, ...extra.status?.() }),
     /** Save everything now: profiles (throws if that fails) and batched run traces. */
     async flush() {
@@ -67,6 +76,7 @@ function sqliteStorage({ dataDir, profileLimit, checkpointTtlMs, maxRuns, log, n
   const traces = createTraceStore(sq.collection('runs', { max: maxRuns }), { log, ...(now ? { now } : {}) })
   let closed = false
   return wrap('sqlite', profiles, checkpointer, traces, {
+    collection: (name, opts) => sq.collection(name, opts),
     status: () => ({ file: sq.file, migration: sq.migration }),
     close: () => {
       if (!closed) sq.close()
@@ -80,7 +90,7 @@ function jsonStorage({ dataDir, profileLimit, checkpointTtlMs, maxRuns, log, now
   const checkpointer = createCheckpointer(createFileCollection(path.join(dataDir, 'checkpoints'), { max: 5000 }), { ttlMs: checkpointTtlMs, ...(now ? { now } : {}) })
   // trace files are diagnostic data: atomic (temp + rename) but not fsynced, and written in batches
   const traces = createTraceStore(createFileCollection(path.join(dataDir, 'runs'), { max: maxRuns, sync: false }), { log, ...(now ? { now } : {}) })
-  return wrap('json', profiles, checkpointer, traces, { status: () => ({ dir: dataDir }) })
+  return wrap('json', profiles, checkpointer, traces, { collection: (name, opts) => createFileCollection(path.join(dataDir, name), { max: 2000, sync: false, ...opts }), status: () => ({ dir: dataDir }) })
 }
 
 function supabaseStorage({ url, key, fetchImpl, profileLimit, checkpointTtlMs, maxRuns, log, now, profileCacheMs }) {
@@ -88,7 +98,8 @@ function supabaseStorage({ url, key, fetchImpl, profileLimit, checkpointTtlMs, m
   const profiles = createProfileStore('', { limit: profileLimit, log, backend: db.profileBackend, ...(profileCacheMs !== undefined ? { freshMs: profileCacheMs } : {}), ...(now ? { now } : {}) })
   const checkpointer = createCheckpointer(db.collection('checkpoints', { max: 20000 }), { ttlMs: checkpointTtlMs, ...(now ? { now } : {}) })
   const traces = createTraceStore(db.collection('runs', { max: maxRuns }), { log, ...(now ? { now } : {}) })
-  const out = wrap('supabase', profiles, checkpointer, traces, { status: () => ({ url: db.url, ...db.stats() }) })
+  const out = wrap('supabase', profiles, checkpointer, traces, { collection: (name, opts) => db.collection(name, opts), status: () => ({ url: db.url, ...db.stats() }) })
+  out.db = db
   out.check = db.check
   return out
 }
