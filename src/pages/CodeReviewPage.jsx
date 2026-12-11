@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react'
 import { api } from '../api.js'
 import { Kicker } from '../components/ui.jsx'
 import { TracePanel } from '../components/TracePanel.jsx'
+import { BuildOffer } from '../generated/Generated.jsx'
 import { Scorecard } from '../components/Scorecard.jsx'
 
 // v10: the Code Review agent's own tool steps (agentReview), shown in an added tab
@@ -109,6 +110,7 @@ export function SolvePage() {
         <article className="review-panel detected-card"><Kicker>DETECTED IN YOUR CODE</Kicker><h3>{result.detected.name}</h3><p>{result.detected.confidence} identification · {result.assignment.category}</p><div className="complexity-pair"><div><small>Time complexity</small><b>{result.metrics[0].value}</b></div><div><small>Auxiliary space</small><b>{result.metrics[1].value}</b></div></div></article>
         <article className="review-panel best-card"><Kicker>RECOMMENDED ALTERNATIVE</Kicker><h3>{result.recommendation.name}</h3><p>{result.recommendation.reason}</p><div className="best-chips"><span>Time: {result.recommendation.avg}</span><span>Space: {result.recommendation.space}</span><span>{result.recommendation.stable?'Stable':'Not stable'}</span></div></article>
         <article className="review-panel summary-card"><Kicker>AGENT SUMMARY</Kicker><p>{result.summary}</p></article>
+        {result.buildSuggestion && <div style={{ gridColumn: '1 / -1' }}><BuildOffer suggestion={result.buildSuggestion} request={question}/></div>}
       </div>}
       {tab==='metrics' && <><div className="metrics-grid">{visibleMetrics.map(m=><MetricCard item={m} key={m.name}/>)}</div><button className="btn sm ghost" onClick={()=>setShowAll(v=>!v)}>{showAll?'Show key metrics':'Show all 15 metrics'}</button></>}
       {tab==='alternatives' && <div className="alternatives-grid">{result.alternatives.map(a=><article className={`review-metric ${a.id===result.recommendation.id?'recommended':''}`} key={a.id}><div className="review-metric-top"><strong>{a.name}</strong>{a.id===result.recommendation.id&&<span className="confidence good">Recommended</span>}</div><div className="alt-complexity"><span>Best {a.best}</span><span>Average {a.avg}</span><span>Worst {a.worst}</span><span>Space {a.space}</span></div><p>{a.suitability}</p></article>)}</div>}

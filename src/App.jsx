@@ -3,6 +3,8 @@ import { api, API_BASE } from './api.js'
 import { initialLook, applyLook } from './theme.js'
 import { Navbar, Footer } from './components/Navbar.jsx'
 import { HomePage, ExplorePage } from './pages/HomePage.jsx'
+import { GeneratedVisualizePage, AdminAlgorithmsPage } from './generated/Generated.jsx'
+import { ALGORITHMS } from '../shared/registry.js'
 import { SolvePage as MentorPage } from './pages/MentorPage.jsx'
 import { SolvePage as CodeReviewPage } from './pages/CodeReviewPage.jsx'
 import { VisualizePage } from './pages/VisualizePage.jsx'
@@ -62,9 +64,12 @@ export function App() {
     content = <ExplorePage />
   } else if (page === 'visualize') {
     nav = 'explore'
-    content = <VisualizePage algoId={params[0]} mode={params[1] || 'solo'} withId={params[2]} />
+    // v13: an id outside the 22 built-ins is an AI-generated algorithm (steps come from the server)
+    content = params[0] && !Object.hasOwn(ALGORITHMS, params[0]) ? <GeneratedVisualizePage algoId={params[0]} /> : <VisualizePage algoId={params[0]} mode={params[1] || 'solo'} withId={params[2]} />
   } else if (page === 'practice') content = <PracticePage game={params[0]} algoId={params[1]} />
   // v10: the Coach agent (v11: calendar, important dates, reviews, profile and Ask your Coach)
+  // v13: admin review of AI-generated algorithms (no navigation link; the API checks ADMIN_TOKEN)
+  else if (page === 'admin' && params[0] === 'algorithms') content = <AdminAlgorithmsPage />
   else if (page === 'coach' || page === 'plan') {
     nav = 'coach'
     content = <CoachPage />

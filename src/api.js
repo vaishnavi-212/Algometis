@@ -163,6 +163,13 @@ export const api = {
   askCoach: (message, threadId) => request('POST', '/api/agent/supervisor', { message, threadId: threadId || undefined, studentId: studentId(), today: localToday(), context: { page: 'coach' } }),
   coachPlan: () => request('GET', `/api/coach/plan/${studentId()}`),
   quiz: (algorithmId, count) => request('POST', '/api/agent/quiz', { algorithmId: algorithmId || undefined, count, studentId: studentId() }),
+  // v13: the Algorithm Builder and the generated catalog
+  buildAlgorithm: (text, name) => request('POST', '/api/agent/build-algorithm', { request: text, name: name || undefined, studentId: studentId() }),
+  generatedList: () => request('GET', `/api/algorithms?studentId=${encodeURIComponent(studentId())}`),
+  generatedOne: (id) => request('GET', `/api/algorithms/${encodeURIComponent(id)}?studentId=${encodeURIComponent(studentId())}`),
+  generatedRun: (id, input) => request('POST', `/api/algorithms/${encodeURIComponent(id)}/run`, { input, studentId: studentId() }),
+  adminGenerated: (token) => request('GET', '/api/admin/generated', null, token ? { authorization: `Bearer ${token}` } : undefined),
+  adminReview: (token, id, action, note) => request('POST', `/api/admin/generated/${encodeURIComponent(id)}/${action}`, { note: note || '' }, token ? { authorization: `Bearer ${token}` } : undefined),
   quizAnswer: (quizId, questionId, choice) => request('POST', '/api/quiz/answer', { quizId, questionId, choice, studentId: studentId() }),
 }
 

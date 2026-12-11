@@ -3,6 +3,7 @@ import { api } from '../api.js'
 import { RecommendationCard } from '../components/RecommendationCard.jsx'
 import { TracePanel, LiveTrace, nodeLabel } from '../components/TracePanel.jsx'
 import { eventToTrace, fromSupervisor } from '../agentEvents.js'
+import { BuildOffer } from '../generated/Generated.jsx'
 import { Kicker, Icon } from '../components/ui.jsx'
 
 export const EXAMPLES = [
@@ -142,10 +143,12 @@ export function SolvePage({ store, setStore, health }) {
           </div>
         )}
         {result?.status === 'done' && <RecommendationCard rec={result.recommendation} trace={result.trace} path={result.path} />}
+        {result?.status === 'done' && result.buildSuggestion && <BuildOffer suggestion={result.buildSuggestion} request={[...messages].reverse().find((x) => x.role === 'me')?.text || ''} />}
         {result && result.status !== 'done' && (
           <div className="card">
             <div className="card-b stack" style={{ paddingTop: 16 }}>
               <div>{result.message}</div>
+              {result.buildSuggestion && <BuildOffer suggestion={result.buildSuggestion} request={[...messages].reverse().find((x) => x.role === 'me')?.text || ''} />}
               {result.suggestAlgorithm && (
                 <a className="btn sm" href={`#/visualize/${result.suggestAlgorithm}`} style={{ alignSelf: 'flex-start' }}>
                   Open the visualizer
