@@ -31,6 +31,8 @@ import { createProcessSandbox } from '../../sandbox/host.mjs'
 import { createGeneratedStore } from '../builder/store.js'
 import { configureCatalog, refreshCatalog, listAlgorithms, getAlgorithmFor, codeFor, runAlgorithm as runCatalogAlgorithm, isBuiltin, hasAlgorithm, buildSuggestion } from '../algorithms/catalog.js'
 import { identifyNeed } from '../builder/needs.js'
+import { createEmbedder } from '../rag/embeddings.js'
+import { createRetriever } from '../rag/retriever.js'
 
 /** Serialises work per key (one conversation thread at a time). */
 export function createKeyedLock() {
@@ -138,6 +140,9 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
   const builderOff = !builderCfg.enabled ? 'The Algorithm Builder is turned off on this server (ALGORITHM_BUILDER=off).' : !builderSandbox?.available ? 'The Algorithm Builder needs Node’s permission model (Node 20 or newer) to isolate generated code; it is off on this server.' : !generated ? 'No storage for generated algorithms.' : null
   configureCatalog({ generated, sandbox: builderSandbox, timeoutMs: builderCfg.timeoutMs })
   const catalogLoaded = refreshCatalog().catch(() => 0)
+  // v13: the Mentor/Coach retriever (BM25; blended with embeddings when EMBEDDINGS_PROVIDER is set)
+  const embedder = createEmbedder({ ...(cfg.embeddings || {}), cache: storage?.collection ? storage.collection('embeddings', { max: 5000 }) : null })
+  const retriever = createRetriever({ embedder })
   /** Persist a run record (best-effort: a storage error never fails the request). No copy is made:
    *  the record is encoded (Infinity-safe, server/storage/codec.js) when the batch is written. */
   const saveRun = (runId, record) => traces?.put(runId, { runId, ...record }).catch(() => {})
@@ -161,7 +166,7 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
       send?.(ev)
     }
     emit({ type: 'start', runId, threadId, at: t0 })
-    const ctx = { llm: withDeadline(llm, deadline()), store, solveGraph, checkpointer, studentId: v.studentId, usage, runBudget: runBudget(), today: v.today } // v.studentId is already resolved
+    const ctx = { llm: withDeadline(llm, deadline()), store, solveGraph, checkpointer, studentId: v.studentId, usage, runBudget: runBudget(), today: v.today, retriever } // v.studentId is already resolved
     const { result, budget } = await withEvents(emit, () => runAgent('supervisor', { message: v.message, threadId, attachments: v.attachments }, ctx))
     const usageSummary = summarizeUsage(usage, pricing)
     const response = jsonSafe({ ...result, runId, usage: usageSummary, budget, runBudget: ctx.runBudget.snapshot() })
@@ -184,7 +189,7 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
   }
 
   return {
-    'GET /api/health': async ({ req }) => ({ ok: true, provider: llm.provider, label: llm.label, model: llm.model, offlineDemo: !!llm.isMock, llm: llmStatus(req) }),
+    'GET /api/health': async ({ req }) => ({ ok: true, provider: llm.provider, label: llm.label, model: llm.model, offlineDemo: !!llm.isMock, llm: llmStatus(req), retrieval: retriever.method }),
 
     'GET /api/health/ready': async () => {
       const r = readiness()

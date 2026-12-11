@@ -235,6 +235,8 @@ function supervisorStep(hint) {
   const text = String(hint.message || '')
   const t = text.toLowerCase()
   if (!handoffs.length) {
+    // v13: a yes to the walk-through offered in the previous answer
+    if (hint.followUp === 'explain') return call('handoff_to', { agent: 'tutor', task: 'Explain step by step how the recommended algorithm works on the student’s data.' })
     if (hint.hasCode) return call('handoff_to', { agent: 'code_review', task: 'Review the attached C program against the assignment question.' })
     if (hint.algoId) return call('handoff_to', { agent: 'tutor', task: text })
     if (WANTS_QUIZ.test(t)) return call('handoff_to', { agent: 'quiz', task: 'Make a short quiz for the student.' })
@@ -246,7 +248,9 @@ function supervisorStep(hint) {
   }
   const last = handoffs.at(-1)
   if (last.agent === 'solve' && last.status === 'done' && last.algorithmId && WANTS_EXPLAIN.test(text) && !handoffs.some((h) => h.agent === 'tutor')) return call('handoff_to', { agent: 'tutor', task: `Explain step by step how ${last.name || last.algorithmId} works on this input.` })
-  return call('finish', { answer: hint.composed || 'Done.' })
+  // v13: look up the student's context before answering (RAG), then finish with the personalised answer
+  if (!hint.retrieved) return call('retrieve_context', { query: text.slice(0, 500) })
+  return call('finish', { answer: hint.composed || 'Done.', sources: hint.composedSources || [] })
 }
 
 export function createMock() {

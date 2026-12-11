@@ -29,7 +29,7 @@ const arg = (name, def) => {
 }
 const live = argv.includes('--live')
 const quiet = argv.includes('--quiet')
-const suites = String(arg('suite', 'solve,code_review,code_languages,supervisor,learning,builder')).split(',')
+const suites = String(arg('suite', 'solve,code_review,code_languages,supervisor,learning,builder,mentor')).split(',')
 const out = arg('out', null)
 const baselineFile = arg('baseline', path.join(ROOT, 'evals/baseline.json'))
 const compare = !argv.includes('--no-compare') && !out?.endsWith('baseline.json')
@@ -155,6 +155,30 @@ async function runBuilderCase(c) {
   return { id: c.id, pass: !reasons.length, reasons, got: { status: r.status, id: r.algorithm?.id ?? r.existing?.id ?? null, submissions: r.submissions }, ms, toolCalls: r.trace.filter((x) => x.kind === 'tool_call').length, criticRejections: r.trace.filter((x) => x.kind === 'check' && x.ok === false).length, usage: ctx.usage }
 }
 
+// v13: personal, grounded replies (retrieval over the catalog, the profile and the conversation)
+async function runMentorCase(c) {
+  const ctx = newCtx()
+  if (c.profile) ctx.store.update('eval', (p) => Object.assign(p, c.profile))
+  const t0 = performance.now()
+  const { result: r } = await runAgent('supervisor', { message: c.message, attachments: c.page ? { page: c.page } : {} }, { ...ctx, today: '2026-12-11' })
+  const ms = performance.now() - t0
+  const e = c.expect
+  const reasons = []
+  const text = r.message || ''
+  const calls = r.trace.filter((x) => x.kind === 'tool_call' && x.node === 'supervisor').map((x) => x.tool)
+  if (!calls.includes('retrieve_context') || calls.indexOf('retrieve_context') > calls.lastIndexOf('finish')) reasons.push('retrieve_context was not called before finish')
+  if (!r.trace.some((x) => x.kind === 'check' && /Grounding check passed/.test(x.title))) reasons.push('grounding check did not pass')
+  if (e.startsWith && !text.startsWith(e.startsWith)) reasons.push(`does not start with "${e.startsWith}"`)
+  if (e.notStartsWithName && /^[A-Z][a-z]+, /.test(text) && !/^(Here|Your|I) /.test(text)) reasons.push('addresses the student by a name it does not have')
+  for (const s of e.contains || []) if (!text.includes(s)) reasons.push(`missing "${s}"`)
+  if (e.containsOneOf && !e.containsOneOf.some((s) => text.includes(s))) reasons.push(`none of ${JSON.stringify(e.containsOneOf)}`)
+  for (const s of e.notContains || []) if (text.includes(s)) reasons.push(`contains "${s}"`)
+  const ids = (r.sources || []).map((s) => s.id)
+  for (const s of e.sources || []) if (!ids.includes(s)) reasons.push(`source ${s} not cited`)
+  if (e.followUps !== undefined && (text.match(/\?/g) || []).length !== e.followUps) reasons.push(`expected ${e.followUps} follow-up question(s)`)
+  return { id: c.id, pass: !reasons.length, reasons, got: { start: text.slice(0, 60), sources: ids }, ms, toolCalls: calls.length, criticRejections: r.trace.filter((x) => x.kind === 'check' && x.ok === false).length, usage: ctx.usage }
+}
+
 async function runSupervisorCase(c) {
   const ctx = newCtx()
   const t0 = performance.now()
@@ -224,7 +248,7 @@ async function runLearningCase(c) {
   return { id: c.id, pass: !reasons.length, reasons, got, ms, ...traceStats(r.trace), usage: ctx.usage }
 }
 
-const RUNNERS = { solve: ['solve.json', runSolveCase], code_review: ['code-review.json', runCodeCase], code_languages: ['code-review-languages.json', runLanguageCase], supervisor: ['supervisor.json', runSupervisorCase], learning: ['learning.json', runLearningCase], builder: ['builder.json', runBuilderCase] }
+const RUNNERS = { solve: ['solve.json', runSolveCase], code_review: ['code-review.json', runCodeCase], code_languages: ['code-review-languages.json', runLanguageCase], supervisor: ['supervisor.json', runSupervisorCase], learning: ['learning.json', runLearningCase], builder: ['builder.json', runBuilderCase], mentor: ['mentor.json', runMentorCase] }
 
 function summarize(rows) {
   const calls = rows.flatMap((r) => r.usage)

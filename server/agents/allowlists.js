@@ -3,7 +3,8 @@
 
 export const SOLVE_TOOLS = ['extract_data_from_story', 'search_catalog', 'get_input_schema', 'validate_input', 'run_algorithm', 'compare_algorithms', 'submit_recommendation']
 export const TUTOR_TOOLS = ['get_step', 'find_steps', 'jump_to_step', 'run_with_custom_input', 'get_algorithm_info']
-export const SUPERVISOR_TOOLS = ['handoff_to', 'ask_student', 'finish']
+// v13: retrieve_context (RAG over the catalog, the student's profile and history, and the conversation)
+export const SUPERVISOR_TOOLS = ['handoff_to', 'ask_student', 'retrieve_context', 'finish']
 // The C Code Review pipeline's stages as tools (v10 branch 4). The code itself is never a tool argument.
 export const CODE_REVIEW_TOOLS = ['detect_algorithm', 'analyze_complexity', 'find_unsafe_patterns', 'variable_memory_report', 'recommend_better_algorithm', 'link_to_visualizer', 'explain_for_student']
 // v13: the Rubric Grader runs after Code Review; scores come from score_rubric, never from the model.

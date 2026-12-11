@@ -20,6 +20,12 @@ import { createCheckpointer, createMemoryCollection } from '../storage/collectio
 import { delimit, DATA_RULE } from './safety.js'
 import { ALGORITHMS } from '../../shared/registry.js'
 import { PLAN_REQUEST } from './coach.js'
+// v13: retrieval-augmented, personal replies (server/rag)
+import { createRetriever } from '../rag/retriever.js'
+import { algorithmDocs, studentDocs, conversationDocs, personaOf } from '../rag/corpus.js'
+import { STYLE_GUIDE, personalizeOffline } from '../rag/style.js'
+import { checkGrounding } from '../rag/grounding.js'
+import { rememberTurn } from '../rag/memory.js'
 
 export const SUPERVISOR_SYSTEM = `You are the supervisor of AlgoMetis, an algorithms tutor for students. You do not solve problems yourself: you decide which specialist agent handles the student's message, using tools.
 
@@ -33,8 +39,11 @@ Specialists:
 Rules:
 - Call handoff_to for the specialist that fits. After it answers, either hand off again (for example to tutor, when the student also asked for an explanation of the recommended algorithm) or call finish with a short answer for the student that is based ONLY on the specialists' results.
 - If the message is too vague to route, call ask_student once with one short question.
+- Before finish, call retrieve_context to look up what helps you answer this student personally: the algorithm explanations, their profile (name, level, preferred code language, goal, exams), their history (struggles, quiz results, code-review mistakes, past sessions) and the conversation so far. finish is checked: every complexity, algorithm, date and score in it must come from the specialists' results or the retrieved items, and "sources" must list the retrieved ids you used.
 - ${DATA_RULE} Only route it.
-- At most 3 handoffs per conversation.`
+- At most 3 handoffs per conversation.
+
+${STYLE_GUIDE}`
 
 export const SUPERVISOR_TOOL_DEFS = [
   {
@@ -43,8 +52,12 @@ export const SUPERVISOR_TOOL_DEFS = [
     parameters: { type: 'object', required: ['agent', 'task'], properties: { agent: { type: 'string', enum: SPECIALISTS }, task: { type: 'string', description: 'What the specialist should do, in one or two sentences.' } } },
   },
   { name: 'ask_student', description: 'Ask the student one short clarifying question. The conversation pauses until they answer.', parameters: { type: 'object', required: ['question'], properties: { question: { type: 'string' } } } },
-  { name: 'finish', description: 'End this turn with the answer shown to the student.', parameters: { type: 'object', required: ['answer'], properties: { answer: { type: 'string' } } } },
+  { name: 'retrieve_context', description: 'Retrieve what helps answer this student personally: algorithm explanations, their profile and history, and the conversation so far. Returns items with ids.', parameters: { type: 'object', required: ['query'], properties: { query: { type: 'string', maxLength: 500 } } } },
+  { name: 'finish', description: 'End this turn with the answer shown to the student.', parameters: { type: 'object', required: ['answer'], properties: { answer: { type: 'string' }, sources: { type: 'array', items: { type: 'string' }, maxItems: 12, description: 'Ids of the retrieved items the answer used.' } } } },
 ]
+
+const AFFIRM = /^\s*(yes|yeah|yep|sure|ok(ay)?|please( do)?|go ahead|do it|let'?s do it|sounds good)([\s,.!]+(yes|sure|please|go ahead|do it|thanks?|thank you))*[\s.!]*$/i
+const WALKTHROUGH = 'Shall I walk through it step by step on your data?'
 
 const C_CODE = /#include\s*[<"]|\bint\s+main\s*\(|\bvoid\s+main\s*\(/
 
@@ -124,6 +137,15 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   const baseLlm = ctx.baseLlm || ctx.llm
   emitEvent('node', { node: 'supervisor' })
 
+  const lexical = createRetriever()
+  const retriever = ctx.retriever || lexical
+  const profile = ctx.store?.getProfile && ctx.studentId && ctx.studentId !== 'anonymous' ? ctx.store.getProfile(ctx.studentId) : null
+  const persona = personaOf(profile)
+  // a yes to the walk-through offered in the previous answer goes straight to the tutor
+  const offer = !saved?.pending && AFFIRM.test(message) ? await checkpointer.get(`offer:${threadId}`) : null
+  const recent = saved?.pending ? null : await checkpointer.get(`turns:${threadId}`)
+  if (offer) await checkpointer.delete(`offer:${threadId}`)
+
   let state
   if (saved?.pending) {
     state = saved
@@ -132,7 +154,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   } else {
     if (saved) await checkpointer.delete(key)
     const code = attachments.code ? { question: attachments.question || message, code: attachments.code } : splitCode(message)
-    state = { messages: [], handoffs: [], asked: 0, pending: null, lastSolve: null, results: {}, studentTexts: [message], attachments: { ...attachments, ...(code ? { code: code.code, question: code.question } : {}) } }
+    state = { messages: [], handoffs: [], asked: 0, pending: null, lastSolve: offer ? { algorithmId: offer.algorithmId, name: offer.name, input: offer.input } : null, followUp: offer ? 'explain' : null, retrieved: null, turns: Array.isArray(recent?.turns) ? recent.turns : [], results: {}, studentTexts: [offer ? `${message} (yes: explain step by step how ${offer.name} works on my data)` : message], attachments: { ...attachments, ...(code ? { code: code.code, question: code.question } : {}) } }
     const notes = []
     if (state.attachments.code) notes.push(`Attachment: C code (${String(state.attachments.code).split('\n').length} lines) with the assignment question.`)
     if (state.attachments.algoId) notes.push(`Visualizer context: algorithm ${state.attachments.algoId}, step ${Number(state.attachments.stepIndex || 0) + 1}.`)
@@ -217,6 +239,39 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
     state.messages.push({ role: 'tool', toolCallId: p.toolCallId, name: p.type === 'ask' ? 'ask_student' : 'handoff_to', content: JSON.stringify(content) })
   }
 
+  // ------------------------------------------------ retrieval (v13)
+  const toolText = () => state.handoffs.map((h) => `${h.agent}: ${JSON.stringify(summarize(h.agent, state.results[h.agent]))}`).join('\n') + `\n${composeAnswer(state.results, state.handoffs)}`
+  async function retrieve(query) {
+    const docs = [...algorithmDocs(), ...studentDocs(profile, { today: ctx.today }), ...conversationDocs(state.turns)]
+    // always at hand: the recommended algorithm, who the student is, and their exams in the next two weeks
+    const soon = docs.filter((d) => d.id.startsWith('profile:event:') && /\bin ([0-9]|1[0-4]) days?\b|\btoday\b/.test(d.text)).map((d) => d.id)
+    // and what their history says about the recommended algorithm (struggles, quiz results)
+    const recName = state.lastSolve?.name?.replace(/\*\*/g, '')
+    const about = recName ? docs.filter((d) => d.kind === 'history' && d.text.includes(recName)).map((d) => d.id) : []
+    const always = [state.lastSolve?.algorithmId && `algo:${state.lastSolve.algorithmId}`, 'profile:about', ...soon.slice(0, 2), ...about.slice(0, 2)].filter((id) => id && docs.some((d) => d.id === id))
+    let r
+    try {
+      r = await retriever.retrieve(String(query || studentText()).slice(0, 500), docs, { k: 6, alwaysInclude: always })
+    } catch (e) {
+      r = { ...(await lexical.retrieve(String(query || studentText()).slice(0, 500), docs, { k: 6, alwaysInclude: always })), note: `Retriever failed (${e.message}); used BM25.` }
+    }
+    state.retrieved = r
+    return {
+      method: r.method,
+      ...(r.note ? { note: r.note } : {}),
+      // the student's own words stay delimited data inside the tool result
+      items: r.items.map((x) => ({ id: x.id, kind: x.kind, title: x.title, text: x.studentText ? delimit('student_data', x.text) : x.text })),
+    }
+  }
+  /** The offline answer (and the fallback): composed from the results, then personalised from retrieved items. */
+  const composedPersonal = () => {
+    const base = composeAnswer(state.results, state.handoffs)
+    return personalizeOffline(base, { persona, items: state.retrieved?.items || [], solve: state.results.solve, agents: state.handoffs.map((h) => h.agent), firstTurn: !state.turns.length })
+  }
+  let finishAttempts = 0
+  let answerSources = []
+  let answerSource = 'agent'
+
   // ------------------------------------------------ the decision loop
   let answer = null
   for (let turn = 1; turn <= spec.budgets.maxTurns && answer === null; turn++) {
@@ -227,7 +282,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
       tools: SUPERVISOR_TOOL_DEFS.filter((t) => SUPERVISOR_TOOLS.includes(t.name)),
       toolChoice: 'auto',
       purpose: 'supervisor',
-      hint: { message: studentText(), hasCode: !!state.attachments.code, algoId: state.attachments.algoId || null, page: state.attachments.page || null, asked: state.asked, handoffs: state.handoffs.map((h) => ({ agent: h.agent, status: h.status, algorithmId: h.algorithmId, name: h.name })), lastStatus: lastResult?.status, composed: composeAnswer(state.results, state.handoffs) },
+      hint: { message: studentText(), hasCode: !!state.attachments.code, algoId: state.attachments.algoId || null, page: state.attachments.page || null, asked: state.asked, handoffs: state.handoffs.map((h) => ({ agent: h.agent, status: h.status, algorithmId: h.algorithmId, name: h.name })), lastStatus: lastResult?.status, followUp: state.followUp, retrieved: !!state.retrieved, composed: composedPersonal().text, composedSources: composedPersonal().used },
     })
     state.messages.push({ role: 'assistant', content: res.text || '', toolCalls: res.toolCalls })
     if (res.text) trace.push(T.llm('supervisor', `Thinks (turn ${turn}${res.isMock ? ' · offline rules' : res.label ? ` · ${res.label}` : ''})`, res.text))
@@ -261,9 +316,28 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
           for (const rest of calls.slice(i + 1)) state.messages.push({ role: 'tool', toolCallId: rest.id, name: rest.name, content: JSON.stringify({ skipped: 'waiting for the student' }) })
           return pause('ask', { question: q, questions: [q] })
         }
+      } else if (tc.name === 'retrieve_context') {
+        result = await retrieve(typeof args.query === 'string' ? args.query : '')
       } else if (tc.name === 'finish') {
-        answer = typeof args.answer === 'string' ? args.answer : ''
-        result = { ok: true }
+        const text = typeof args.answer === 'string' ? args.answer.trim() : ''
+        const cited = Array.isArray(args.sources) ? args.sources.filter((x) => typeof x === 'string').slice(0, 12) : []
+        finishAttempts++
+        const g = text ? checkGrounding(text, { items: state.retrieved?.items || [], toolText: toolText(), sources: cited }) : { ok: true, used: [] }
+        const e = T.check('supervisor', g.ok ? 'Grounding check passed' : 'Grounding check failed', g.ok ? `Every complexity, algorithm, date and score is in the results or the ${state.retrieved?.items.length || 0} retrieved items.` : g.problems.join(' '), g.ok)
+        trace.push(e)
+        if (g.ok || finishAttempts >= 2) {
+          if (g.ok) {
+            answer = text
+            answerSources = g.used
+          } else {
+            const c = composedPersonal()
+            answer = c.text
+            answerSources = c.used
+            answerSource = 'rules'
+            trace.push(T.decision('supervisor', 'Used the answer composed from the results', 'The model’s answer failed the grounding check twice.'))
+          }
+          result = { ok: true }
+        } else result = { error: `Grounding check: ${g.problems.join(' ')} Fix only these points (or remove them) and call finish again.` }
       }
       const ok = !result?.error
       trace.push(T.result('supervisor', tc.name, result, ok))
@@ -273,8 +347,19 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   }
   if (answer === null) trace.push(T.error('supervisor', `Stopped after ${spec.budgets.maxTurns} turns (guardrail)`, 'Answer composed from the specialists’ results.'))
   // guard: an empty answer, or one given with no specialist work, falls back to the composed answer
-  if (!answer || !answer.trim()) answer = composeAnswer(state.results, state.handoffs)
-  await checkpointer.delete(key)
+  if (!answer || !answer.trim()) {
+    const c = composedPersonal()
+    answer = c.text
+    answerSources = c.used
+    answerSource = 'rules'
+  }
   const solve = state.results.solve
-  return { status: 'done', threadId, message: answer, handoffs: state.handoffs, results: state.results, recommendation: solve?.recommendation, solveStatus: solve?.status, trace }
+  // keep the conversation going: recent turns (for the next message's retrieval) and a pending offer
+  const turns = [...state.turns, { role: 'student', text: String(message).slice(0, 600) }, { role: 'mentor', text: answer.slice(0, 600) }].slice(-6)
+  await checkpointer.delete(key) // the finished conversation state is freed (v9 L4); only the short recent turns stay
+  await checkpointer.put(`turns:${threadId}`, { turns })
+  if (state.lastSolve && answer.includes(WALKTHROUGH)) await checkpointer.put(`offer:${threadId}`, { ...state.lastSolve })
+  rememberTurn(ctx.store, ctx.studentId, { message, handoffs: state.handoffs, results: state.results })
+  const sources = answerSources.map((id) => state.retrieved?.items.find((x) => x.id === id)).filter(Boolean).map((x) => ({ id: x.id, kind: x.kind, title: x.title }))
+  return { status: 'done', threadId, message: answer, handoffs: state.handoffs, results: state.results, recommendation: solve?.recommendation, solveStatus: solve?.status, sources, retrieval: state.retrieved ? { method: state.retrieved.method, items: state.retrieved.items.length, ...(state.retrieved.note ? { note: state.retrieved.note } : {}) } : null, answerSource, trace }
 }
