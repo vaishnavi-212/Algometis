@@ -146,7 +146,7 @@ test('only sandbox/host.mjs may start processes', () => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name)
       if (e.isDirectory()) walk(p)
-      else if (/\.(m?js|jsx)$/.test(e.name) && /child_process/.test(fs.readFileSync(p, 'utf8'))) hits.push(path.relative(root, p))
+      else if (/\.(m?js|jsx)$/.test(e.name) && /child_process/.test(fs.readFileSync(p, 'utf8'))) hits.push(path.relative(root, p).split(path.sep).join('/'))
     }
   }
   for (const d of ['server', 'shared', 'src', 'sandbox']) walk(path.join(root, d))
