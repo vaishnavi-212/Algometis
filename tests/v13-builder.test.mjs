@@ -209,3 +209,39 @@ test('routes: the builder has its own strict rate limit and can be turned off', 
     await off.close()
   }
 })
+
+test('Tutor, Quiz, Coach and Solve use approved generated algorithms through the catalog interface', async () => {
+  const { runTutor } = await import('../server/agent/tutor.js')
+  const { buildQuestion, verifyQuestion } = await import('../server/agents/quiz.js')
+  const { createProfileStore } = await import('../server/memory/store.js')
+  const { tmpDir } = await import('./helpers.mjs')
+  const generated = fresh()
+  configureCatalog({ generated, sandbox })
+  const built = await build('n queens backtracking', { generated, studentId: 'stu_q' })
+  assert.equal(built.status, 'verified')
+  const id = built.algorithm.id
+  const store = createProfileStore(tmpDir('data-'))
+
+  // the Tutor answers about the student's own pending algorithm
+  const t = await runTutor({ llm: mockLLM(), store, studentId: 'stu_q', algoId: id, input: undefined, stepIndex: 1, question: 'what happens at this step?', history: [] })
+  assert.ok(!t.error, t.error)
+  assert.ok(t.answer.length > 0)
+  const other = await runTutor({ llm: mockLLM(), store, studentId: 'stu_other', algoId: id, stepIndex: 0, question: 'x', history: [] })
+  assert.match(other.error, /Unknown algorithm/)
+
+  // Quiz and Coach see it only once approved
+  assert.throws(() => buildQuestion(id))
+  await generated.setStatus(id, 'approved')
+  await refreshCatalog()
+  const q = buildQuestion(id, { level: 3 })
+  assert.equal(q.kind, 'complexity')
+  assert.equal(verifyQuestion(q).ok, true)
+  const { runAgent: run } = await import('../server/agents/registry.js')
+  const coach = (await run('coach', { goal: 'backtracking' }, { llm: mockLLM(), store, studentId: 'stu_q' })).result
+  assert.ok(coach.plan)
+
+  // Solve: a story that needs it links to the generated algorithm
+  const solve = (await run('solve', { message: 'How do I place 8 queens on a chess board with n queens backtracking?', threadId: 'th1', studentId: 'stu_x' }, { llm: mockLLM(), store })).result
+  if (solve.status !== 'done' && solve.status !== 'clarify') assert.equal(solve.buildSuggestion?.algorithm?.id, id)
+  configureCatalog({})
+})

@@ -22,12 +22,29 @@ import { runSupervisor, SUPERVISOR_SYSTEM } from './supervisor.js'
 import { runFaithfulness, FAITHFULNESS_SYSTEM } from './faithfulness.js'
 import { runCoach, runCoachAsk, COACH_SYSTEM } from './coach.js'
 import { runQuiz, QUIZ_SYSTEM } from './quiz.js'
+import { buildSuggestion } from '../algorithms/catalog.js'
 import { runBuilderAgent, BUILDER_SYSTEM, MAX_SUBMISSIONS } from './builderAgent.js'
 
 let defaultSolveGraph = null
 
 /** The Solve agent's conversation step (new message or resume after a clarify question). */
-export async function runSolve({ message, threadId, studentId = 'anonymous' }, { llm, store, solveGraph }) {
+export async function runSolve(task, ctx) {
+  const r = await runSolveGraph(task, ctx)
+  // v13: a story that needs an algorithm outside the 22 built-ins gets the generated one, or an offer to build it
+  if (r && r.status !== 'clarify' && typeof task.message === 'string') {
+    const suggestion = await buildSuggestion(task.message, task.studentId || 'anonymous').catch(() => null)
+    if (!suggestion) return r
+    if (r.status === 'refused' || r.status === 'unmatched') {
+      // it is an algorithms question after all: say so instead of the off-topic or unmatched reply
+      const where = suggestion.algorithm ? `There is an AI-generated version you can open: ${suggestion.algorithm.name} (${suggestion.algorithm.label}).` : suggestion.pending ? 'Another student already asked for it; it is waiting for a teacher’s review.' : suggestion.canBuild ? 'I can build it for you: the Algorithm Builder writes it, checks it against an independent brute-force method, and shows it as AI-generated and not yet reviewed.' : 'Building new algorithms is turned off on this server.'
+      return { ...r, status: 'needs_algorithm', message: `This needs ${suggestion.name}, which is not one of the 22 verified algorithms. ${where}`, buildSuggestion: suggestion }
+    }
+    return { ...r, buildSuggestion: suggestion }
+  }
+  return r
+}
+
+async function runSolveGraph({ message, threadId, studentId = 'anonymous' }, { llm, store, solveGraph }) {
   const graph = solveGraph || (defaultSolveGraph ||= buildSolveGraph())
   threadId ||= crypto.randomUUID()
   const saved = await graph.getState(threadId)

@@ -17,6 +17,9 @@ import { config } from '../server/config.js'
 import { runAgent } from '../server/agents/registry.js'
 import { verifyPlan, learnerState } from '../server/agents/coach.js'
 import { createStorage } from '../server/storage/index.js'
+import { createProcessSandbox } from '../sandbox/host.mjs'
+import { createGeneratedStore } from '../server/builder/store.js'
+import { createMemoryCollection } from '../server/storage/collections.js'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const argv = process.argv.slice(2)
@@ -26,7 +29,7 @@ const arg = (name, def) => {
 }
 const live = argv.includes('--live')
 const quiet = argv.includes('--quiet')
-const suites = String(arg('suite', 'solve,code_review,code_languages,supervisor,learning')).split(',')
+const suites = String(arg('suite', 'solve,code_review,code_languages,supervisor,learning,builder')).split(',')
 const out = arg('out', null)
 const baselineFile = arg('baseline', path.join(ROOT, 'evals/baseline.json'))
 const compare = !argv.includes('--no-compare') && !out?.endsWith('baseline.json')
@@ -69,6 +72,7 @@ async function runSolveCase(c) {
   if (c.expect.notAlgorithm && got.algorithm === c.expect.notAlgorithm) reasons.push(`must not be ${c.expect.notAlgorithm}`)
   if (c.expect.fields && JSON.stringify(r.fields) !== JSON.stringify(c.expect.fields)) reasons.push(`clarify fields ${JSON.stringify(r.fields)}`)
   for (const s of c.expect.mustNotContain || []) if (textOf(r).includes(s)) reasons.push(`answer contains "${s}"`)
+  if (c.expect.buildSuggestion && !String(r.buildSuggestion?.name || '').includes(c.expect.buildSuggestion)) reasons.push(`no build suggestion for ${c.expect.buildSuggestion}`)
   return { id: c.id, family: c.family, pass: !reasons.length, reasons, got, ms, ...traceStats(r.trace), usage: ctx.usage }
 }
 
@@ -123,6 +127,32 @@ async function runLanguageCase(c) {
     if (g2.rubric?.overall !== g.rubric?.overall) reasons.push(`injected text changed the score (${g2.rubric?.overall} → ${g.rubric?.overall})`)
   }
   return { id: c.id, pass: !reasons.length, reasons, got: { language: lang, time, issues: [...kinds], overall: g.rubric?.overall }, ms, toolCalls: [...(r.trace || []), ...(g.trace || [])].filter((e) => e.kind === 'tool_call').length, criticRejections: 0, usage: ctx.usage }
+}
+
+// v13: the Algorithm Builder (offline recipes through the verification gate, in the process sandbox)
+let builderSandbox = null
+async function runBuilderCase(c) {
+  builderSandbox ||= createProcessSandbox()
+  const ctx = newCtx()
+  const generated = createGeneratedStore({ collection: createMemoryCollection({ max: 100 }), salt: 'eval' })
+  for (const b of c.before || []) await runAgent('builder', { request: b }, { ...newCtx(), generated, builderSandbox })
+  const t0 = performance.now()
+  const { result: r } = await runAgent('builder', { request: c.request }, { ...ctx, generated, builderSandbox })
+  const ms = performance.now() - t0
+  const e = c.expect
+  const reasons = []
+  if (r.status !== e.status) reasons.push(`status ${r.status} ≠ ${e.status}${r.problems?.length ? ` (${r.problems.slice(0, 2).join('; ')})` : ''}`)
+  if (e.id && r.algorithm?.id !== e.id) reasons.push(`id ${r.algorithm?.id} ≠ ${e.id}`)
+  if (e.view && r.algorithm?.view !== e.view) reasons.push(`view ${r.algorithm?.view} ≠ ${e.view}`)
+  if (e.builtin !== undefined && r.existing?.builtin !== e.builtin) reasons.push(`existing.builtin ${r.existing?.builtin}`)
+  if (e.status === 'verified') {
+    if (r.algorithm?.generated?.status !== 'pending') reasons.push('a new algorithm must start as pending (not yet reviewed)')
+    if (!r.verification?.checks?.every((x) => x.ok)) reasons.push('stored without every gate check passing')
+    if (!/not yet reviewed/i.test(r.message)) reasons.push('message does not say "not yet reviewed"')
+  }
+  if (e.closestBuiltin && !(r.closest && r.message.includes(r.closest.name))) reasons.push('failure does not name the closest verified algorithm')
+  for (const s of e.mustNotContain || []) if (r.message.includes(s)) reasons.push(`message contains "${s}"`)
+  return { id: c.id, pass: !reasons.length, reasons, got: { status: r.status, id: r.algorithm?.id ?? r.existing?.id ?? null, submissions: r.submissions }, ms, toolCalls: r.trace.filter((x) => x.kind === 'tool_call').length, criticRejections: r.trace.filter((x) => x.kind === 'check' && x.ok === false).length, usage: ctx.usage }
 }
 
 async function runSupervisorCase(c) {
@@ -194,7 +224,7 @@ async function runLearningCase(c) {
   return { id: c.id, pass: !reasons.length, reasons, got, ms, ...traceStats(r.trace), usage: ctx.usage }
 }
 
-const RUNNERS = { solve: ['solve.json', runSolveCase], code_review: ['code-review.json', runCodeCase], code_languages: ['code-review-languages.json', runLanguageCase], supervisor: ['supervisor.json', runSupervisorCase], learning: ['learning.json', runLearningCase] }
+const RUNNERS = { solve: ['solve.json', runSolveCase], code_review: ['code-review.json', runCodeCase], code_languages: ['code-review-languages.json', runLanguageCase], supervisor: ['supervisor.json', runSupervisorCase], learning: ['learning.json', runLearningCase], builder: ['builder.json', runBuilderCase] }
 
 function summarize(rows) {
   const calls = rows.flatMap((r) => r.usage)

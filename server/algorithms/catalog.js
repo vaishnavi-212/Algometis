@@ -12,9 +12,11 @@
 import { ALGORITHMS } from '../../shared/registry.js'
 import { GENERATORS } from '../../shared/algorithms/index.js'
 import { LEARNING } from '../../shared/learning.js'
-import { runAlgorithm as runBuiltin } from '../../shared/evidence.js'
+import { runAlgorithm as runBuiltin, summarizeRun as summarizeBuiltin } from '../../shared/evidence.js'
+import { jsonSafe } from '../../shared/util.js'
 import { parseSource } from '../../shared/util.js'
 import { checkSchema } from '../builder/spec.js'
+import { identifyNeed } from '../builder/needs.js'
 
 let generatedStore = null
 let sandbox = null
@@ -107,14 +109,35 @@ export async function codeFor(id, studentId) {
 export async function runAlgorithm(id, input, { studentId, count = false } = {}) {
   if (isBuiltin(id)) return runBuiltin(id, input, { count })
   const rec = generatedStore ? await generatedStore.getVisible(id, studentId) : null
-  if (!rec) return { ok: false, errors: [`Unknown algorithm ${id}`] }
+  if (!rec) return { ok: false, algoId: id, errors: [`Unknown algorithm ${id}`] }
+  if (input === undefined || input === null) input = rec.spec.example
   const errs = checkSchema(rec.spec.inputSchema, input)
-  if (errs.length) return { ok: false, errors: errs }
+  if (errs.length) return { ok: false, algoId: id, errors: errs }
   // the stored sample answers the example instantly; anything else runs in the sandbox
-  if (rec.sample && JSON.stringify(input) === JSON.stringify(rec.spec.example)) return { ok: true, steps: rec.sample.steps, result: rec.sample.result, generated: true }
+  if (rec.sample && JSON.stringify(input) === JSON.stringify(rec.spec.example)) return { ok: true, algoId: id, steps: rec.sample.steps, result: rec.sample.result, generated: true }
   if (!sandbox) return { ok: false, errors: ['The sandbox for generated algorithms is not available.'] }
   const r = await sandbox.exec(rec.spec.source, [{ fn: 'run', args: [input], steps: true }], { timeoutMs: runTimeoutMs })
   const x = r.ok && r.results[0]
-  if (!x?.ok) return { ok: false, errors: [`The generated algorithm failed on this input: ${r.ok ? x?.error : r.error}`] }
-  return { ok: true, steps: x.steps, result: x.value, generated: true }
+  if (!x?.ok) return { ok: false, algoId: id, errors: [`The generated algorithm failed on this input: ${r.ok ? x?.error : r.error}`] }
+  return { ok: true, algoId: id, steps: x.steps, result: x.value, generated: true }
+}
+
+/** A short summary of a run (the shape the agents' run tools return), for built-in and generated runs. */
+export function summarizeRun(run, name) {
+  if (!run.generated) return summarizeBuiltin(run)
+  if (!run.ok) return { algorithmId: run.algoId, ok: false, errors: run.errors }
+  return jsonSafe({ algorithmId: run.algoId, name, ok: true, generated: true, animationSteps: run.steps.length, summary: run.result?.summary, answer: run.result?.answer })
+}
+
+/**
+ * When a problem or a piece of code needs an algorithm outside the 22 built-ins: the generated one
+ * the student can already open, or an offer to build it (Solve and Code Review add this to replies).
+ */
+export async function buildSuggestion(text, studentId) {
+  const need = identifyNeed(text)
+  if (!need) return null
+  const rec = generatedStore ? await generatedStore.findByName(need.name) : null
+  const visible = rec && (await generatedStore.getVisible(rec.id, studentId))
+  if (visible) return { name: need.name, algorithm: { id: rec.id, name: rec.spec.name, url: `#/visualize/${rec.id}`, label: generatedEntry(rec).generated.label } }
+  return { name: need.name, algorithm: null, canBuild: !!(generatedStore && sandbox?.available), pending: !!rec }
 }

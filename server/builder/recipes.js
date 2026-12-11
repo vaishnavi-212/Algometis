@@ -311,7 +311,7 @@ function gen(n, rand) {
     },
   },
   {
-    match: /\b(n[- ]?queens?|eight queens|8 queens|queens? (puzzle|problem)|backtracking)\b/i,
+    match: /\b(n[- ]?queens?|eight queens|8 queens|queens? (puzzle|problem))\b/i,
     spec: {
       id: 'n_queens',
       name: 'N-Queens (backtracking)',

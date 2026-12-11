@@ -16,6 +16,9 @@
 import crypto from 'node:crypto'
 import { ALGORITHMS } from '../../shared/registry.js'
 import { GENERATORS } from '../../shared/algorithms/index.js'
+// v13: names and complexities come from the catalog interface, so approved generated algorithms can
+// be quizzed too (complexity questions only: their step data runs in the sandbox, not here)
+import { getAlgorithm, algorithmIds, hasAlgorithm, isBuiltin } from '../algorithms/catalog.js'
 import { validateFor } from '../../shared/evidence.js'
 import { counting } from '../../shared/util.js'
 import { validInputs, rng } from '../../shared/inputs.js'
@@ -36,13 +39,12 @@ export const QUIZ_SYSTEM = `You are the Quiz agent of AlgoMetis. You build a sho
 
 ${DATA_RULE}`
 
-const ids = Object.keys(ALGORITHMS)
 export const QUIZ_TOOL_DEFS = [
   { name: 'get_quiz_history', description: 'The student’s quiz level and accuracy per algorithm.', parameters: { type: 'object', properties: {} } },
   {
     name: 'make_question',
     description: 'Build one multiple-choice question from a real run of the algorithm. Returns facts and a template (not the answer).',
-    parameters: { type: 'object', required: ['algorithmId'], properties: { algorithmId: { type: 'string', enum: ids }, kind: { type: 'string', enum: ['complexity', 'result', 'stat'] } } },
+    parameters: { type: 'object', required: ['algorithmId'], properties: { algorithmId: { type: 'string', get enum() { return algorithmIds() } }, kind: { type: 'string', enum: ['complexity', 'result', 'stat'] } } },
   },
   { name: 'write_wording', description: 'Set the wording of a question.', parameters: { type: 'object', required: ['questionId', 'text'], properties: { questionId: { type: 'string' }, text: { type: 'string' } } } },
   { name: 'verify_question', description: 'Recompute the answer key from a fresh run and check the question.', parameters: { type: 'object', required: ['questionId'], properties: { questionId: { type: 'string' } } } },
@@ -79,7 +81,7 @@ export function describeInput(algoId, input) {
 
 /** The fact a question asks for, recomputed from a fresh run every time it is called. */
 export function truthOf(q) {
-  if (q.kind === 'complexity') return ALGORITHMS[q.algorithmId].complexity.time
+  if (q.kind === 'complexity') return getAlgorithm(q.algorithmId)?.complexity.time ?? null
   const run = counting(() => GENERATORS[q.algorithmId].run(structuredClone(q.input)))
   if (q.kind === 'result') return run.result.metric?.value ?? null
   return run.result.stats?.[q.statKey] ?? null
@@ -93,11 +95,12 @@ function numericOptions(truth, r) {
 
 /** Build a question (deterministic for the same algorithm, kind, level and seed). */
 export function buildQuestion(algoId, { kind, level = 1, seed = 1 } = {}) {
-  const A = ALGORITHMS[algoId]
+  const A = getAlgorithm(algoId)
   if (!A) throw new Error(`unknown algorithm ${algoId}`)
   const r = rng(seed * 7919 + level)
-  const input = quizInput(algoId, level, seed)
-  const run = counting(() => GENERATORS[algoId].run(structuredClone(input)))
+  if (!isBuiltin(algoId)) kind = 'complexity'
+  const input = kind === 'complexity' ? null : quizInput(algoId, level, seed)
+  const run = kind === 'complexity' ? { result: {} } : counting(() => GENERATORS[algoId].run(structuredClone(input)))
   const statKeys = Object.keys(run.result.stats || {}).filter((k) => Number.isFinite(run.result.stats[k]))
   kind ||= level === 1 ? 'complexity' : run.result.metric && level === 2 ? 'result' : 'stat'
   if (kind === 'result' && !Number.isFinite(run.result.metric?.value)) kind = 'stat'
@@ -144,12 +147,12 @@ export function verifyQuestion(q) {
     const need = [...new Set((describeInput(q.algorithmId, q.input).match(/-?\d+(\.\d+)?/g) || []))]
     const missing = need.filter((n) => !new RegExp(`(^|[^\\d.])${n.replace('.', '\\.')}($|[^\\d])`).test(text))
     if (missing.length) problems.push(`The wording dropped numbers from the data: ${missing.slice(0, 5).join(', ')}.`)
-  } else if (!text.includes(ALGORITHMS[q.algorithmId].name.split(' (')[0])) problems.push('Name the algorithm in the question.')
+  } else if (!text.includes(getAlgorithm(q.algorithmId)?.name.split(' (')[0])) problems.push('Name the algorithm in the question.')
   return { ok: problems.length === 0, problems, truth }
 }
 
 /** What the student sees (no key). */
-export const publicQuestion = (q) => ({ id: q.id, algorithmId: q.algorithmId, algorithmName: ALGORITHMS[q.algorithmId].name, kind: q.kind, level: q.level, text: q.text, options: q.options.map(String) })
+export const publicQuestion = (q) => ({ id: q.id, algorithmId: q.algorithmId, algorithmName: getAlgorithm(q.algorithmId)?.name || q.algorithmId, kind: q.kind, level: q.level, text: q.text, options: q.options.map(String) })
 
 // ---------------------------------------------------------------- memory (feeds the Coach)
 
@@ -192,7 +195,7 @@ export function recordAnswer(store, studentId, q, correct, now = Date.now()) {
  */
 export async function runQuiz({ algorithmId, count = 3 } = {}, { llm, store, studentId = 'anonymous', quizzes, maxTurns = 24 } = {}) {
   count = Math.max(1, Math.min(5, Number(count) || 3))
-  if (algorithmId && !Object.hasOwn(ALGORITHMS, algorithmId)) throw Object.assign(new Error(`unknown algorithm "${algorithmId}"`), { status: 400, expose: true })
+  if (algorithmId && !hasAlgorithm(algorithmId)) throw Object.assign(new Error(`unknown algorithm "${algorithmId}"`), { status: 400, expose: true })
   const profile = store?.getProfile?.(studentId)
   const history = quizHistory(profile)
   const made = new Map()
@@ -241,7 +244,7 @@ export async function runQuiz({ algorithmId, count = 3 } = {}, { llm, store, stu
     loop = await runToolLoop({
       llm,
       system: QUIZ_SYSTEM,
-      messages: [{ role: 'user', content: `Make a quiz of ${count} question(s)${algorithmId ? ` about ${ALGORITHMS[algorithmId].name} (${algorithmId})` : ''}.` }],
+      messages: [{ role: 'user', content: `Make a quiz of ${count} question(s)${algorithmId ? ` about ${getAlgorithm(algorithmId).name} (${algorithmId})` : ''}.` }],
       tools: QUIZ_TOOL_DEFS,
       handlers,
       maxTurns,
@@ -287,7 +290,7 @@ export function pickTopics({ algorithmId, history, profile, count }) {
   if (algorithmId) return Array(count).fill(algorithmId)
   const weak = Object.entries(history.perAlgorithm).sort((a, b) => (a[1].accuracy ?? 1) - (b[1].accuracy ?? 1)).map(([k]) => k)
   const studied = Object.entries(profile?.studied || {}).sort((a, b) => String(b[1].last).localeCompare(String(a[1].last))).map(([k]) => k)
-  const pool = [...new Set([...weak, ...studied, 'binary_search', 'bubble_sort', 'bfs', 'dijkstra', 'merge_sort'])].filter((id) => Object.hasOwn(ALGORITHMS, id))
+  const pool = [...new Set([...weak, ...studied, 'binary_search', 'bubble_sort', 'bfs', 'dijkstra', 'merge_sort'])].filter((id) => hasAlgorithm(id))
   return pool.slice(0, count)
 }
 
@@ -302,7 +305,7 @@ export async function answerQuiz({ quizId, questionId, choice }, { store, studen
   const truth = truthOf(q) // the key is recomputed again at answer time
   const correctIndex = q.options.findIndex((o) => o === truth)
   const correct = choice === correctIndex
-  const A = ALGORITHMS[q.algorithmId]
+  const A = getAlgorithm(q.algorithmId) || { name: q.algorithmId, complexity: { time: truth, space: '?' } }
   const explanation =
     q.kind === 'complexity'
       ? `${A.name} runs in ${A.complexity.time} in the worst case (space ${A.complexity.space}).`

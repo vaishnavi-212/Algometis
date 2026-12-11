@@ -29,7 +29,7 @@ import { createSandbox } from '../review/sandbox.js'
 import { clientKey } from './rateLimit.js'
 import { createProcessSandbox } from '../../sandbox/host.mjs'
 import { createGeneratedStore } from '../builder/store.js'
-import { configureCatalog, refreshCatalog, listAlgorithms, getAlgorithmFor, codeFor, runAlgorithm as runCatalogAlgorithm, isBuiltin } from '../algorithms/catalog.js'
+import { configureCatalog, refreshCatalog, listAlgorithms, getAlgorithmFor, codeFor, runAlgorithm as runCatalogAlgorithm, isBuiltin, hasAlgorithm, buildSuggestion } from '../algorithms/catalog.js'
 import { identifyNeed } from '../builder/needs.js'
 
 /** Serialises work per key (one conversation thread at a time). */
@@ -255,7 +255,10 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
         const usageSummary = summarizeUsage(usage, pricing)
         const trace = [...result.trace, ...grade.trace]
         saveRun(runId, { kind: 'code_review', startedAt: t0, ms: Date.now() - t0, status: result.status, language: result.agentReview?.language?.id ?? null, detected: result.agentReview?.detected?.id ?? null, recommended: result.agentReview?.recommendation?.best ?? null, overall: grade.rubric?.overall ?? null, executed: !!grade.execution?.ran, toolSteps: [...(result.agentReview?.toolSteps || []), ...(grade.agentGrade?.toolSteps || [])], trace, usage, usageSummary })
-        return { ...result, rubric: grade.rubric, execution: grade.execution, similarity: grade.similarity, agentGrade: grade.agentGrade, sandbox: { configured: !!sandbox, provider: sandbox?.provider || null, error: sandboxError }, trace, runId, usage: usageSummary }
+        // v13: code that needs an algorithm outside the catalog gets the generated one or an offer to build it
+        const detectedKnown = !!result.agentReview?.detected?.id && isBuiltin(result.agentReview.detected.id)
+        const buildHint = detectedKnown ? null : await buildSuggestion(`${question}\n${code.slice(0, 4000)}`, studentId).catch(() => null)
+        return { ...result, rubric: grade.rubric, execution: grade.execution, similarity: grade.similarity, agentGrade: grade.agentGrade, sandbox: { configured: !!sandbox, provider: sandbox?.provider || null, error: sandboxError }, ...(buildHint ? { buildSuggestion: buildHint } : {}), trace, runId, usage: usageSummary }
       } catch (e) {
         // analyzeCSubmission throws plain Errors only for invalid submissions (v8 behaviour: 400 + message)
         if (e instanceof Error && /required|too large/i.test(e.message)) return [400, { error: e.message }]
@@ -306,7 +309,7 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
     },
     'POST /api/agent/quiz': async ({ body, res }) => {
       const v = V.validateQuiz(body)
-      if (v.algorithmId && !Object.hasOwn(ALGORITHMS, v.algorithmId)) throw new HttpError(400, 'unknown algorithmId')
+      if (v.algorithmId && !hasAlgorithm(v.algorithmId)) throw new HttpError(400, 'unknown algorithmId')
       const studentId = resolveStudent(v.studentId, res)
       return agentRun('quiz', { algorithmId: v.algorithmId, count: v.count }, studentId, (r) => ({ questions: r.questions?.length, source: r.source }))
     },
@@ -532,7 +535,7 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
     'POST /api/profile/:id/studied': async ({ params, body, res }) => {
       const id = resolveStudent(V.validateProfileId(params.id), res)
       const { algoId } = V.validateStudied(body)
-      if (!Object.hasOwn(ALGORITHMS, algoId)) return [400, { error: 'unknown algoId' }]
+      if (!Object.hasOwn(ALGORITHMS, algoId) && !(await getAlgorithmFor(algoId, id))) return [400, { error: 'unknown algoId' }]
       store.recordStudied(id, algoId)
       return store.getProfile(id)
     },
