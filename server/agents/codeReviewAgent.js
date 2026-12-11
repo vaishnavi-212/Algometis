@@ -174,7 +174,7 @@ export function verifyExplanation(text, facts) {
 export function composeExplanation(r) {
   const parts = []
   const det = r.detect_algorithm
-  parts.push(det?.name ? `Your code looks like ${det.name} (${det.why || 'pattern match'}${det.line ? `, from line ${det.line}` : ''}).` : 'I could not confidently identify which algorithm your code implements.')
+  parts.push(det?.name && !/^not confidently/i.test(det.name) ? `Your code looks like ${det.name} (${det.why || 'pattern match'}${det.line ? `, from line ${det.line}` : ''}).` : 'I could not confidently identify which algorithm your code implements.')
   if (r.analyze_complexity) parts.push(`Its time complexity is about ${r.analyze_complexity.time}, with ${r.analyze_complexity.space} extra space.`)
   const issues = r.find_unsafe_patterns?.issues || []
   if (issues.length) {

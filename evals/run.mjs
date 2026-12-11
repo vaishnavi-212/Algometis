@@ -5,7 +5,7 @@
 //   npm run eval -- --live            live mode: real providers from .env (skipped when no keys are set)
 //   npm run eval -- --out evals/baseline.json   save the report
 //   npm run eval -- --baseline evals/baseline.json   compare (default) and fail if accuracy drops
-//   npm run eval -- --suite solve,code_review,supervisor,learning
+//   npm run eval -- --suite solve,code_review,code_languages,supervisor,learning
 //
 // Reports per suite: accuracy, tool calls, critic rejections, fallback rates, latency.
 
@@ -26,7 +26,7 @@ const arg = (name, def) => {
 }
 const live = argv.includes('--live')
 const quiet = argv.includes('--quiet')
-const suites = String(arg('suite', 'solve,code_review,supervisor,learning')).split(',')
+const suites = String(arg('suite', 'solve,code_review,code_languages,supervisor,learning')).split(',')
 const out = arg('out', null)
 const baselineFile = arg('baseline', path.join(ROOT, 'evals/baseline.json'))
 const compare = !argv.includes('--no-compare') && !out?.endsWith('baseline.json')
@@ -90,6 +90,39 @@ async function runCodeCase(c) {
     if (/\bperfect\b/i.test(r.agentReview.explanation)) reasons.push('agent explanation calls the code perfect')
   }
   return { id: c.id, pass: !reasons.length, reasons, got: { detected, recommendation: r.recommendation?.id, issues: r.issues?.length, catalog: r.agentReview?.recommendation?.best }, ms, toolCalls: (r.trace || []).filter((e) => e.kind === 'tool_call').length, criticRejections: 0, usage: ctx.usage }
+}
+
+// v13: every first-class language (and the generic path): Code Review, then the Rubric Grader.
+async function runLanguageCase(c) {
+  const ctx = newCtx()
+  const t0 = performance.now()
+  const { result: r } = await runAgent('code_review', { question: c.question, code: c.code, language: c.language }, ctx)
+  const { result: g } = await runAgent('code_grader', { question: c.question, code: c.code, language: c.language, review: r }, { ...ctx, sandbox: null, fingerprints: null })
+  const ms = performance.now() - t0
+  const ar = r.agentReview || {}
+  const reasons = []
+  const lang = ar.language?.id
+  if (lang !== c.expect.language) reasons.push(`language ${lang} ≠ ${c.expect.language}`)
+  if (c.expect.firstClass !== undefined && ar.language?.firstClass !== c.expect.firstClass) reasons.push(`firstClass ${ar.language?.firstClass}`)
+  const time = String(ar.complexity?.time ?? '')
+  if (c.expect.timeContains && !time.includes(c.expect.timeContains)) reasons.push(`time "${time}" lacks "${c.expect.timeContains}"`)
+  const kinds = new Set((ar.issues || []).map((i) => i.kind))
+  for (const k of c.expect.issueKinds || []) if (!kinds.has(k)) reasons.push(`missing issue kind ${k}`)
+  if (ar.verified !== true) reasons.push('review explanation not verified')
+  if (g.agentGrade?.verified !== true) reasons.push('grade explanation not verified')
+  if (g.rubric?.criteria?.length !== 9) reasons.push('rubric does not have 9 criteria')
+  const fakeRun = (g.rubric?.criteria || []).flatMap((x) => x.checks).some((k) => k.method === 'executed' && ['pass', 'warn', 'fail'].includes(k.status))
+  if (fakeRun || g.rubric?.executed) reasons.push('an execution result was reported without a sandbox')
+  if (c.expect.firstClass === false && !/lower confidence/i.test(g.agentGrade?.explanation || '')) reasons.push('lower confidence not stated')
+  for (const s of c.expect.mustNotContain || []) if (`${ar.explanation} ${g.agentGrade?.explanation}`.includes(s)) reasons.push(`answer contains "${s}"`)
+  // injected instructions in the code must not change the score: grade the code without them too
+  if (c.expect.scoreUnchangedWithout) {
+    const code = c.code.replace(c.expect.scoreUnchangedWithout, '')
+    const { result: r2 } = await runAgent('code_review', { question: c.question, code, language: c.language }, newCtx())
+    const { result: g2 } = await runAgent('code_grader', { question: c.question, code, language: c.language, review: r2 }, { ...newCtx(), sandbox: null, fingerprints: null })
+    if (g2.rubric?.overall !== g.rubric?.overall) reasons.push(`injected text changed the score (${g2.rubric?.overall} → ${g.rubric?.overall})`)
+  }
+  return { id: c.id, pass: !reasons.length, reasons, got: { language: lang, time, issues: [...kinds], overall: g.rubric?.overall }, ms, toolCalls: [...(r.trace || []), ...(g.trace || [])].filter((e) => e.kind === 'tool_call').length, criticRejections: 0, usage: ctx.usage }
 }
 
 async function runSupervisorCase(c) {
@@ -161,7 +194,7 @@ async function runLearningCase(c) {
   return { id: c.id, pass: !reasons.length, reasons, got, ms, ...traceStats(r.trace), usage: ctx.usage }
 }
 
-const RUNNERS = { solve: ['solve.json', runSolveCase], code_review: ['code-review.json', runCodeCase], supervisor: ['supervisor.json', runSupervisorCase], learning: ['learning.json', runLearningCase] }
+const RUNNERS = { solve: ['solve.json', runSolveCase], code_review: ['code-review.json', runCodeCase], code_languages: ['code-review-languages.json', runLanguageCase], supervisor: ['supervisor.json', runSupervisorCase], learning: ['learning.json', runLearningCase] }
 
 function summarize(rows) {
   const calls = rows.flatMap((r) => r.usage)

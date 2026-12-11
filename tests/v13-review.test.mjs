@@ -103,3 +103,20 @@ test('Code Review agent: a language that is not first-class gets the generic rev
   assert.ok(r.issues.some((m) => /not a first-class language/.test(m)))
   assert.equal(r.agentReview.complexity.confidence, 'low')
 })
+
+test('a Python membership test on a list inside a loop counts as a hidden linear scan, a set does not', async () => {
+  const { analyzeStructure } = await import('../server/review/analyze.js')
+  const list = analyzeStructure('def f(a, b):\n    t = 0\n    for x in a:\n        if x in b:\n            t += 1\n    return t\n', 'python', 'hash')
+  assert.ok(list.issues.some((i) => i.kind === 'hidden_linear' && i.line === 4))
+  assert.match(list.complexity.time, /n²/)
+  const set = analyzeStructure('def f(a, b):\n    s = set(b)\n    t = 0\n    for x in a:\n        if x in s:\n            t += 1\n    return t\n', 'python', 'hash')
+  assert.ok(!set.issues.some((i) => i.kind === 'hidden_linear'))
+  assert.doesNotMatch(set.complexity.time, /n²/)
+})
+
+test('an unidentified algorithm is not described as "looks like Not confidently identified"', async () => {
+  const { composeExplanation } = await import('../server/agents/codeReviewAgent.js')
+  const t = composeExplanation({ detect_algorithm: { id: null, name: 'Not confidently identified' }, analyze_complexity: { time: 'O(n)', space: 'O(1)' } })
+  assert.doesNotMatch(t, /looks like Not/)
+  assert.match(t, /could not confidently identify/)
+})

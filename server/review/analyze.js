@@ -346,6 +346,9 @@ export function analyzeStructure(src, langId, family = 'c') {
     const ln = i + 1
     const inLoop = loops.some((lp) => lp.line < ln && ln <= lp.endLine)
     if (HIDDEN_LINEAR.test(l)) hidden.push({ line: ln, call: (l.match(HIDDEN_LINEAR) || [''])[0].replace(/\s*\($/, ''), inLoop })
+    // Python membership test on a list (`if x in xs:`): linear unless xs is a set or dict
+    const member = fam === 'hash' && !/^\s*for\b/.test(l) && /\b(?:not\s+)?in\s+([A-Za-z_]\w*)\s*[:)\s]/.exec(l)
+    if (member && member[1] !== 'range' && !new RegExp(`\\b${member[1]}\\s*=\\s*(set\\(|\\{|dict\\(|frozenset\\(|Counter\\(|defaultdict\\()`).test(code) && !/:\s*(set|dict|Set|Dict)\b/.test(l)) hidden.push({ line: ln, call: `in ${member[1]}`, inLoop })
     if (/\.(forEach|map|filter|reduce|some|every|find)\s*\(|\.stream\(\)|\bIter::|\.iter\(\)/.test(l) && fam !== 'hash') hidden.push({ line: ln, call: 'higher-order loop', inLoop, loop: true })
   })
   for (const f of functions) {
@@ -370,7 +373,7 @@ export function analyzeStructure(src, langId, family = 'c') {
   const issues = applyRules(langId, s, code, skeleton, comments)
   // a hidden linear scan inside a loop is one more level of nesting
   const hiddenInLoop = hidden.filter((h) => h.inLoop && !h.loop)
-  for (const h of hiddenInLoop.slice(0, 3)) issues.push({ kind: 'hidden_linear', criterion: 'complexity', line: h.line, message: `${h.call}() scans the whole collection; inside a loop it adds a factor of n.`, severity: 'medium', text: lineText(s, h.line) })
+  for (const h of hiddenInLoop.slice(0, 3)) issues.push({ kind: 'hidden_linear', criterion: 'complexity', line: h.line, message: `${h.call.startsWith('in ') ? `The membership test "${h.call}" (on a list)` : `${h.call}()`} scans the whole collection; inside a loop it adds a factor of n.`, severity: 'medium', text: lineText(s, h.line) })
   // deep recursion without halving can overflow the call stack on large inputs
   if (recursive.length && !recursion.halving && !recursion.memo) {
     const f = recursive[0]
@@ -424,7 +427,7 @@ function inferComplexity({ loops, loopDepth, recursion, code, s, hiddenInLoop, f
     time = loopDepth === 1 ? 'O(n)' : loopDepth === 2 ? 'O(n²)' : loopDepth === 3 ? 'O(n³)' : `O(n^${loopDepth})`
     reason = `loops nested ${loopDepth} level${loopDepth > 1 ? 's' : ''} deep${hiddenInLoop.length ? ' (counting a linear library call inside a loop)' : ''}`
     if (outer) evidence.push(ev(outer.line, `loop at depth ${outer.depth}`))
-    for (const h of hiddenInLoop.slice(0, 1)) evidence.push(ev(h.line, `${h.call}() is linear`))
+    for (const h of hiddenInLoop.slice(0, 1)) evidence.push(ev(h.line, `${h.call.startsWith('in ') ? h.call : `${h.call}()`} is linear`))
     if (sortLine && loopDepth === 1) {
       time = 'O(n log n)'
       reason = 'a library sort (n log n) dominates one linear loop'
