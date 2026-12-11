@@ -6,6 +6,8 @@ export const TUTOR_TOOLS = ['get_step', 'find_steps', 'jump_to_step', 'run_with_
 export const SUPERVISOR_TOOLS = ['handoff_to', 'ask_student', 'finish']
 // The C Code Review pipeline's stages as tools (v10 branch 4). The code itself is never a tool argument.
 export const CODE_REVIEW_TOOLS = ['detect_algorithm', 'analyze_complexity', 'find_unsafe_patterns', 'variable_memory_report', 'recommend_better_algorithm', 'link_to_visualizer', 'explain_for_student']
+// v13: the Rubric Grader runs after Code Review; scores come from score_rubric, never from the model.
+export const CODE_GRADER_TOOLS = ['get_review_facts', 'run_tests', 'similarity_check', 'score_rubric', 'explain_grade']
 // Faithfulness critic (a second opinion inside the Solve graph): it may only compare and flag.
 export const FAITHFULNESS_TOOLS = ['compare_with_story', 'submit_verdict']
 // Quiz: questions from real step data; the LLM only writes wording; a verifier recomputes every key.

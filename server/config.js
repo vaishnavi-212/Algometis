@@ -147,6 +147,8 @@ export function buildConfig(env = process.env) {
     // and the admin token for metrics, run traces and provider details.
     idSecret: String(env.ID_SECRET || '').trim(),
     adminToken: String(env.ADMIN_TOKEN || '').trim(),
+    // v13: optional self-hosted code sandbox for executed grading (off unless both are set)
+    sandbox: { provider: String(env.SANDBOX_PROVIDER || '').trim().toLowerCase(), url: String(env.SANDBOX_URL || '').trim(), token: String(env.SANDBOX_TOKEN || '').trim(), timeoutMs: num(env.SANDBOX_TIMEOUT_MS, 20000, { min: 1000, int: true }) },
     // v10 per-run budget (all agents of one request together) and optional prices for cost estimates
     runTokenBudget: num(env.RUN_TOKEN_BUDGET, 200000, { min: 1000, int: true }),
     llmPrices: parsePrices(env.LLM_PRICES),
@@ -158,6 +160,9 @@ export function buildConfig(env = process.env) {
         agent: { capacity: num(env.RATE_LIMIT_MAX, 40, { min: 1 }), windowMs: num(env.RATE_LIMIT_WINDOW_MS, 5 * 60 * 1000, { min: 1000 }) },
         rescore: { capacity: num(env.RATE_LIMIT_RESCORE_MAX, 300, { min: 1 }), windowMs: num(env.RATE_LIMIT_RESCORE_WINDOW_MS, 60 * 1000, { min: 1000 }) },
         write: { capacity: num(env.RATE_LIMIT_WRITE_MAX, 120, { min: 1 }), windowMs: num(env.RATE_LIMIT_WRITE_WINDOW_MS, 60 * 1000, { min: 1000 }) },
+        // v13: stricter classes for sandbox execution (checked only when a sandbox is configured) and the Algorithm Builder
+        execute: { capacity: num(env.RATE_LIMIT_EXECUTE_MAX, 6, { min: 1 }), windowMs: num(env.RATE_LIMIT_EXECUTE_WINDOW_MS, 10 * 60 * 1000, { min: 1000 }) },
+        builder: { capacity: num(env.RATE_LIMIT_BUILDER_MAX, 4, { min: 1 }), windowMs: num(env.RATE_LIMIT_BUILDER_WINDOW_MS, 15 * 60 * 1000, { min: 1000 }) },
       },
     },
     agent: { maxExecutorTurns: num(env.AGENT_MAX_TURNS, 12, { min: 1, max: 50, int: true }), maxRevisions: 2, maxClarifyRounds: 2, maxTutorTurns: 6, faithfulness: !/^(0|off|false|no)$/i.test(String(env.FAITHFULNESS_CRITIC ?? 'on').trim()) },

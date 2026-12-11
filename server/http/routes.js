@@ -25,6 +25,8 @@ import { createCheckpointer, createMemoryCollection } from '../storage/collectio
 import { dueReviews } from '../agents/spaced.js'
 import { calendarView, progressSummary, normalizePrefs, normalizeEvent, toIcs, addDays } from '../../shared/calendar.js'
 import { addEvent, removeEvent, markReviewDone } from '../agents/coach.js'
+import { createSandbox } from '../review/sandbox.js'
+import { clientKey } from './rateLimit.js'
 
 /** Serialises work per key (one conversation thread at a time). */
 export function createKeyedLock() {
@@ -93,7 +95,7 @@ export function buildRoutes(args) {
   return withProfiles(buildRouteTable(args), args.store)
 }
 
-function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness, idSecret }) {
+function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness, idSecret, limiter = null }) {
   const threads = createKeyedLock()
   // v10: signed student ids (transparent upgrade) and the admin guard
   const signer = createIdSigner(cfg.idSecret || idSecret || crypto.randomBytes(32).toString('hex'))
@@ -110,6 +112,20 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
     return { ...st, chain: st.chain.map((c) => ({ ...c, key: null, lastError: null })) }
   }
   const traces = storage?.traces
+  // v13: the optional self-hosted sandbox (null = static grading only) and the fingerprint store
+  let sandbox = null
+  let sandboxError = null
+  try {
+    sandbox = createSandbox({ ...(cfg.sandbox || {}) })
+  } catch (e) {
+    sandboxError = e.message
+  }
+  const fingerprints = storage?.collection ? storage.collection('fingerprints', { max: 5000 }) : null
+  const executionGate = (req) => {
+    if (!sandbox) return { allowed: true }
+    const r = limiter ? limiter.take('execute', clientKey(req, cfg.trustProxy)) : { ok: true }
+    return r.ok ? { allowed: true } : { allowed: false, reason: `Execution rate limit reached (sandbox runs are limited per client); try again in ${r.retryAfterSec} s. Static checks are shown.` }
+  }
   /** Persist a run record (best-effort: a storage error never fails the request). No copy is made:
    *  the record is encoded (Infinity-safe, server/storage/codec.js) when the batch is written. */
   const saveRun = (runId, record) => traces?.put(runId, { runId, ...record }).catch(() => {})
@@ -210,8 +226,8 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
       return jsonSafe({ scoring, evidence, chosen: scoring.best, evidenceNote: evidence ? null : 'The new best algorithm cannot run on the current data (e.g. it needs different data); edit the data to see measurements.' })
     },
 
-    'POST /api/agent/analyze-code': async ({ body, res }) => {
-      const { question, code, studentId: rawId } = V.validateAnalyzeCode(body)
+    'POST /api/agent/analyze-code': async ({ req, body, res }) => {
+      const { question, code, studentId: rawId, language } = V.validateAnalyzeCode(body)
       const studentId = resolveStudent(rawId, res)
       try {
         // v10: the Code Review agent (tool loop + verifier). Its response is analyzeCSubmission's report
@@ -219,10 +235,15 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
         const t0 = Date.now()
         const usage = []
         const runId = crypto.randomUUID()
-        const { result } = await runAgent('code_review', { question, code }, { llm: withDeadline(llm, deadline()), baseLlm: llm, store, studentId, usage, runBudget: runBudget() })
+        const rb = runBudget()
+        const { result } = await runAgent('code_review', { question, code, language }, { llm: withDeadline(llm, deadline()), baseLlm: llm, store, studentId, usage, runBudget: rb })
+        // v13: the Rubric Grader scores the same submission (fields added; the v8/v10 fields are unchanged)
+        const gate = executionGate(req)
+        const { result: grade } = await runAgent('code_grader', { question, code, language, review: result }, { llm: withDeadline(llm, deadline()), baseLlm: llm, usage, runBudget: rb, studentId, sandbox, fingerprints, salt: cfg.idSecret || idSecret || '', executionAllowed: gate.allowed, executionDeniedReason: gate.reason })
         const usageSummary = summarizeUsage(usage, pricing)
-        saveRun(runId, { kind: 'code_review', startedAt: t0, ms: Date.now() - t0, status: result.status, detected: result.agentReview?.detected?.id ?? null, recommended: result.agentReview?.recommendation?.best ?? null, toolSteps: result.agentReview?.toolSteps, trace: result.trace, usage, usageSummary })
-        return { ...result, runId, usage: usageSummary }
+        const trace = [...result.trace, ...grade.trace]
+        saveRun(runId, { kind: 'code_review', startedAt: t0, ms: Date.now() - t0, status: result.status, language: result.agentReview?.language?.id ?? null, detected: result.agentReview?.detected?.id ?? null, recommended: result.agentReview?.recommendation?.best ?? null, overall: grade.rubric?.overall ?? null, executed: !!grade.execution?.ran, toolSteps: [...(result.agentReview?.toolSteps || []), ...(grade.agentGrade?.toolSteps || [])], trace, usage, usageSummary })
+        return { ...result, rubric: grade.rubric, execution: grade.execution, similarity: grade.similarity, agentGrade: grade.agentGrade, sandbox: { configured: !!sandbox, provider: sandbox?.provider || null, error: sandboxError }, trace, runId, usage: usageSummary }
       } catch (e) {
         // analyzeCSubmission throws plain Errors only for invalid submissions (v8 behaviour: 400 + message)
         if (e instanceof Error && /required|too large/i.test(e.message)) return [400, { error: e.message }]

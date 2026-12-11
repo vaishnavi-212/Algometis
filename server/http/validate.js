@@ -76,7 +76,14 @@ export function validateAnalyzeCode(body) {
   const question = optString(body, 'question', 12000).trim()
   const code = optString(body, 'code', 50000).trim()
   if (!question || !code) throw badRequest('Both assignment question and C code are required.')
-  return { question, code, studentId: studentIdOf(body) }
+  // v13: optional language ("auto" or a language name/alias); absent means the v8 behaviour (C unless
+  // the code is confidently another language)
+  let language
+  if (body.language !== undefined && body.language !== null) {
+    if (typeof body.language !== 'string' || body.language.length > 40) throw badRequest('language must be a short string')
+    language = body.language.trim().toLowerCase() || 'auto'
+  }
+  return { question, code, studentId: studentIdOf(body), ...(language !== undefined ? { language } : {}) }
 }
 
 export function validateTutor(body) {

@@ -90,6 +90,14 @@ function codeReviewStep(hint) {
   return call('explain_for_student', { explanation: hint.composed })
 }
 
+// v13: the Rubric Grader's fixed plan: facts → tests (or "not run") → similarity → score → explain.
+function graderStep(hint) {
+  const r = hint.results || {}
+  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${Object.keys(r).length}_${hint.verifierAttempts || 0}`, name, args }] })
+  for (const name of ['get_review_facts', 'run_tests', 'similarity_check', 'score_rubric']) if (!r[name]) return call(name)
+  return call('explain_grade', { explanation: hint.composed })
+}
+
 function faithfulnessStep(hint) {
   const r = hint.results || {}
   const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}`, name, args }] })
@@ -256,6 +264,8 @@ export function createMock() {
           return supervisorStep(hint)
         case 'code_review':
           return codeReviewStep(hint)
+        case 'code_grader':
+          return graderStep(hint)
         case 'faithfulness':
           return faithfulnessStep(hint)
         case 'quiz':

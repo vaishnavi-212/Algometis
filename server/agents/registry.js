@@ -13,10 +13,11 @@ import { Command } from '../agent/graphEngine.js'
 import { buildSolveGraph, freshInput } from '../agent/solveGraph.js'
 import { runTutor } from '../agent/tutor.js'
 import { runCodeReviewAgent, CODE_REVIEW_SYSTEM } from './codeReviewAgent.js'
+import { runGraderAgent, CODE_GRADER_SYSTEM } from './graderAgent.js'
 import { EXECUTOR_SYSTEM, TUTOR_SYSTEM } from '../agent/prompts.js'
 import { config } from '../config.js'
 import { Budget, meteredLLM } from './budget.js'
-import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS, COACH_TOOLS, COACH_ASK_TOOLS, QUIZ_TOOLS } from './allowlists.js'
+import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, CODE_GRADER_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS, COACH_TOOLS, COACH_ASK_TOOLS, QUIZ_TOOLS } from './allowlists.js'
 import { runSupervisor, SUPERVISOR_SYSTEM } from './supervisor.js'
 import { runFaithfulness, FAITHFULNESS_SYSTEM } from './faithfulness.js'
 import { runCoach, runCoachAsk, COACH_SYSTEM } from './coach.js'
@@ -101,7 +102,19 @@ export const AGENTS = {
     memory: { shortTerm: 'Tool results of this review (the loop reads them before explaining).', longTerm: 'Last 20 reviews per student (detected algorithm, issue kinds): repeated mistakes are flagged as recurring.' },
     verifier: 'Deterministic verifier on explain_for_student: no complexity that no tool reported, the recommended algorithm is named, no claim that the code ran; one revision, then the rule-based explanation. Confidence labels on every metric.',
     offline: 'The static pipeline (analyzeCSubmission) plus a fixed tool plan in server/llm/mock.js; the explanation is composed from tool results.',
-    run: (task, ctx) => runCodeReviewAgent({ question: task.question, code: task.code }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId, budget: ctx.budget }),
+    run: (task, ctx) => runCodeReviewAgent({ question: task.question, code: task.code, language: task.language }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId, budget: ctx.budget }),
+  }),
+  code_grader: defineAgent({
+    id: 'code_grader',
+    name: 'Rubric Grader',
+    role: 'Grades a reviewed submission (C, C++, Java, Python, JS/TS, Go, Rust, C# or another language) on a nine-criterion rubric: runs generated test tiers in an optional self-hosted sandbox, adds neutral similarity notes, and explains the scorecard. Never runs code on the API host.',
+    systemPrompt: CODE_GRADER_SYSTEM,
+    tools: CODE_GRADER_TOOLS,
+    budgets: { maxTurns: 8, maxCalls: 8, maxTokens: 30000, timeMs: 60000 },
+    memory: { shortTerm: 'Tool results of this grading run and the Code Review agent\'s result.', longTerm: 'Structural fingerprints (hashes, no source) of earlier submissions to the same assignment in this deployment.' },
+    verifier: 'Scores come only from score_rubric (code). explain_grade is checked in code: every stated score must be one the rubric gave, the overall score must be stated, no claim that tests ran without a sandbox, no accusation about similarity or AI use, and lower confidence named for non-first-class languages; one revision, then the rule-based explanation.',
+    offline: 'A fixed plan (facts → tests or "not run" → similarity → score → explain) in server/llm/mock.js; the explanation is composed from the rubric.',
+    run: (task, ctx) => runGraderAgent(task, { llm: ctx.llm, sandbox: ctx.sandbox, fingerprints: ctx.fingerprints, studentId: ctx.studentId, salt: ctx.salt, budget: ctx.budget, executionAllowed: ctx.executionAllowed !== false, executionDeniedReason: ctx.executionDeniedReason }),
   }),
   faithfulness: defineAgent({
     id: 'faithfulness',
