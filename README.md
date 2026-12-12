@@ -53,6 +53,11 @@ Instead of manually searching for solutions, students can describe problems in n
 | 👤 | **Personal profile** | Your goal, level, focus areas, study days and hours, with progress by category and a study streak. |
 | 📝 | **Quiz agent** | Quizzes built from real algorithm runs; every answer key is verified before you see it. |
 | ☁️ | **Free hosted database** | Supabase (Postgres) storage, used when the app is deployed. |
+| 🌐 | **Multi-language Code Review** | C, C++, Java, Python, JavaScript/TypeScript, Go, Rust and C#, plus a lower-confidence review for any other language. Graded on a nine-criterion rubric with evidence, method and confidence for every score. |
+| 🧪 | **Optional sandbox runs** | With a self-hosted Judge0 or Piston configured, submissions are run on generated small, medium, large and adversarial inputs and compared with the reference algorithms. Without one, execution criteria honestly say "not run". |
+| 🧬 | **Similarity notes** | Structural fingerprints compared only with submissions in the same deployment, shown as neutral notes; raw code is not stored. |
+| 🛠️ | **Algorithm Builder** | When a problem needs an algorithm outside the 22 (KMP, Union-Find, Trie, N-Queens, max flow, ...), an agent writes it, verifies it in an isolated process and adds it to a separate "AI-generated" catalog after admin review. |
+| 💬 | **Personal mentor with RAG** | Mentor and Ask-your-Coach replies use your name, level, preferred language, struggles and exams, retrieved with a built-in BM25 retriever (optional embeddings), and show which items they were based on. |
 
 ## Preview
 
@@ -109,6 +114,14 @@ flowchart TD
     I --> M["Verified Recommendations"]
     J --> M
     F --> N["AI Explanations"]
+
+    D --> RAG["Retriever (BM25, optional embeddings)"]
+    D --> BLD["Algorithm Builder"]
+    BLD --> SBX["Isolated process sandbox"]
+    SBX --> GEN["AI-generated catalog (admin approved)"]
+    GEN --> H
+    D --> RV["Code Review + Rubric Grader"]
+    RV -.->|optional| EXT["Self-hosted Judge0 / Piston"]
 ```
 
 ### Dynamic Visualization
@@ -146,7 +159,7 @@ flowchart TD
 
 ## Algorithm Library
 
-**22 algorithms across five categories.**
+**22 verified algorithms across five categories**, plus AI-generated ones (see below).
 
 | Category | Algorithms |
 |---|---|
@@ -155,6 +168,26 @@ flowchart TD
 | Graphs | BFS, DFS, Dijkstra, A\*, Bellman-Ford, Floyd-Warshall, Prim's, Kruskal's, Topological Sort |
 | Greedy | Fractional Knapsack, Activity Selection, Greedy Coin Change |
 | Dynamic Programming | 0/1 Knapsack, LCS, Edit Distance, Coin Change |
+
+### AI-generated algorithms
+
+The 22 algorithms above are hand-written and verified; agents cannot change them. Algorithms the
+Algorithm Builder creates live in a **separate catalog** (`generated_algorithms` in Supabase), carry an
+**AI-generated** badge and their verification results, and use the same views (array, graph, table, items,
+timeline, recursion tree), code panel and Explore page as the built-in ones.
+
+- **Untrusted code, isolated run.** Generated step generators never run in the server process or in the
+  browser. They first pass a parser-based allowlist (`sandbox/restricted.mjs`: no imports, `require`, globals,
+  timers, `eval`/`Function`, network or prototype tricks), then run in a separate Node child process
+  (`sandbox/host.mjs`) with Node's permission model (no file system writes, child processes or workers),
+  a small heap, a hard timeout and an output size cap, inside a `vm` context with no host objects.
+- **Verification gate.** The example input must match the schema; repeated runs must give the same output;
+  steps must fit the step format and the chosen view; results must match an independently written
+  reference on random and edge inputs; timing growth must roughly confirm the claimed complexity. The
+  Builder may revise at most twice, then reports the failure and offers the closest verified algorithm.
+- **Human review.** The student who asked sees the new algorithm at once, marked "not yet reviewed".
+  Everyone else sees it only after an admin approves it at `#/admin/algorithms` (needs `ADMIN_TOKEN`).
+  Duplicates are removed by canonical name.
 
 ## AI Infrastructure
 
@@ -195,7 +228,7 @@ Provider routing supports configurable selection, failover and offline rule-base
 
 ## Agentic AI in AlgoMetis
 
-AlgoMetis is built as a team of seven cooperating agents. Each agent chooses its own tool calls in a loop,
+AlgoMetis is built as a team of nine cooperating agents. Each agent chooses its own tool calls in a loop,
 keeps memory, checks its output with a verifier written in code, records a visible trace and runs within a
 budget. Every agent also has an offline path, so the app keeps working when no AI provider is reachable.
 
@@ -207,6 +240,9 @@ budget. Every agent also has an offline path, so the app keeps working when no A
 | Checking that the chosen input really matches the student's story | **Faithfulness critic** |
 | Explaining what happens at a given step of a visualization | **Tutor** agent |
 | Reviewing C code for complexity, bugs and style | **Code Review** agent |
+| Grading code in eight languages on a rubric, with evidence and counterexamples | **Rubric Grader** agent |
+| Adding an algorithm the catalog does not have, with a visualization | **Algorithm Builder** agent |
+| Answering in a personal way, grounded in your own data | **Supervisor** with retrieval (RAG) |
 | Writing practice questions and their answer keys | **Quiz** agent |
 | Planning what to study next, spacing reviews, scheduling around exams | **Coach** agent |
 | Deciding which of these to use for a message | **Supervisor** agent |
@@ -221,13 +257,15 @@ The agents use a **custom tool-calling framework modelled on LangGraph** (no ext
 
 | Agent | What it does | Verifier |
 |---|---|---|
-| **Supervisor** | Routes each message to a specialist with `handoff_to`, `ask_student` and `finish`; can chain them (Solve → Tutor) | allowlist and handoff limits in code |
+| **Supervisor** | Routes each message to a specialist with `handoff_to`, `ask_student`, `retrieve_context` and `finish`; can chain them (Solve → Tutor); writes a personal reply from retrieved context | allowlist, handoff limits, grounding check of every Big-O, algorithm name, date and score |
 | **Solve** | 12-node graph: story → best algorithm → input from your data → explanation | Faithfulness critic, deterministic critic, fact-check |
 | **Tutor** | Answers questions inside the visualizer from real step data | facts only from tool results |
 | **Code Review** | 7 tools over your C code (never compiled or run) | explanation checked against the tool results |
 | **Faithfulness critic** | Checks that Solve's input matches your story | issues must quote the story |
 | **Coach** | Learning plan, calendar, spaced reviews, important dates; answers schedule questions | catalog ids, prerequisites, no invented dates or changes |
 | **Quiz** | Questions from real algorithm runs; adapts to you | every answer key recomputed |
+| **Rubric Grader** | Language detection, static analysis per language, optional sandbox tiers, similarity notes, nine-criterion scorecard | explanation checked against the tool results; execution criteria are "not run" without a sandbox |
+| **Algorithm Builder** | Writes a structured spec (schema, example, view, step generator) for a missing algorithm | parser allowlist + isolated run + five-part verification gate; at most two revisions |
 
 ```mermaid
 flowchart TD
@@ -237,6 +275,12 @@ flowchart TD
     SUP -->|handoff_to| CR["Code Review"]
     SUP -->|handoff_to| CO["Coach"]
     SUP -->|ask_student| HITL["Pause: question to the student"]
+    SUP -->|retrieve_context| RAG["Retriever: catalog, profile, runs, chat"]
+    CR --> GR["Rubric Grader"]
+    SOLVE -->|missing algorithm| BLD["Algorithm Builder"]
+    GR -->|missing algorithm| BLD
+    BLD --> SBX["Process sandbox + verification gate"]
+    SBX --> ADM["Admin review"]
     SOLVE --> FC["Faithfulness critic"] --> CRIT["Deterministic critic"]
     CRIT -->|rejected| SOLVE
     CRIT -->|verified| OUT["Answer + trace"]
@@ -253,20 +297,27 @@ flowchart TD
 | **Validation** | Every agent output passes a verifier in code before it is shown: inputs are validated against schemas, recommendations are re-scored, quiz answer keys are recomputed, Coach plans are checked against the catalog and prerequisites. |
 | **Error handling** | Provider failover (Gemini → Groq → OpenRouter → Cerebras → Mistral), request deadlines, per-run token, call and time budgets, then a deterministic offline answer instead of a failure. |
 | **Tool allowlists** | Each agent may call only its own tools; unknown tools and bad arguments are rejected and reported back to the model. |
-| **Prompt-injection defence** | Student text is wrapped and treated as data; the agents' tools never execute student code. |
+| **Prompt-injection defence** | Student text, retrieved student content and code are wrapped and treated as data; the server never executes student code. |
+| **Untrusted generated code** | Parser allowlist, then a separate child process with Node's permission model, a `vm` context with no host objects, heap limit, timeout and output cap. The page and the server process never evaluate it; the CSP has no `unsafe-eval`. |
+| **Code execution** | Only through an optional self-hosted Judge0 or Piston, set by `SANDBOX_*`; never on the API host. Without it, execution criteria show "not run". |
+| **Stricter rate limits** | Algorithm Builder: 4 per 15 minutes; sandbox runs and generated-algorithm runs: 6 per 10 minutes, per client. |
+| **Academic integrity** | Similarity is compared only within the deployment, from fingerprints. AI-generation is a weak signal with a disclaimer and never changes a score. |
 | **Server security** | Host allowlist, JSON-only POSTs, CORS allowlist, hash-based CSP, rate limits, signed student ids, admin token for metrics and traces. |
 
 ### 4. Measured results
 
-`npm run eval` runs 80 agent cases offline and deterministically (also in CI). The same command with
+`npm run eval` runs 120 agent cases offline and deterministically (also in CI). The same command with
 `--live` runs them on real providers.
 
 | Suite | Cases | Passed | Tool calls per case | p50 latency (offline) |
 |---|---|---|---|---|
-| Solve | 38 | 38 | 8.7 | 2.8 ms |
+| Solve | 40 | 40 | 8.4 | 2.7 ms |
 | Code Review | 9 | 9 | 7 | 1.1 ms |
-| Supervisor | 16 | 16 | 7.7 | 1.5 ms |
-| Learning (Coach + Quiz) | 17 | 17 | 5.2 | 0.8 ms |
+| Supervisor | 16 | 16 | 8.6 | 3.3 ms |
+| Learning (Coach + Quiz) | 17 | 17 | 5.2 | 0.9 ms |
+| Code Review, 8 languages + fallback | 20 | 20 | 11.5 | 2.1 ms |
+| Algorithm Builder | 12 | 12 | 3.2 | 208 ms (child processes) |
+| Mentor (RAG, personal replies) | 6 | 6 | 3 | 3.2 ms |
 
 The baseline committed at the start of the multi-agent work scored 29/34 on the Solve cases and 6/9 on the
 Code Review cases; this version scores 34/34 and 9/9 on the same cases. Latency with real providers depends on
@@ -278,7 +329,11 @@ the provider and is shown for each run in the trace panel.
 algometis/
 ├── server/
 │   ├── agent/          # Graph engine, ReAct tool loop, Solve graph, Tutor, tools, traces
-│   ├── agents/         # Supervisor, Code Review, Faithfulness, Coach, Quiz, registry, safety, budgets
+│   ├── agents/         # Supervisor, Code Review, Rubric Grader, Builder, Faithfulness, Coach, Quiz, registry, safety, budgets
+│   ├── algorithms/     # One catalog for built-in and approved AI-generated algorithms
+│   ├── builder/        # Algorithm Builder: needs, recipes, verification gate, generated store
+│   ├── rag/            # BM25 retriever, optional embeddings, corpus, style guide, grounding, rolling summary
+│   ├── review/         # Per-language static analysis, rubric, test tiers, sandbox adapter, fingerprints
 │   ├── http/           # Routing, validation, CORS, security headers, rate limits, static files
 │   ├── llm/            # Provider adapters, failover router, offline rules
 │   ├── memory/         # Student memory
@@ -286,7 +341,8 @@ algometis/
 │   ├── storage/        # Supabase, node:sqlite or JSON: profiles, checkpoints, run traces
 │   └── index.js        # Backend server
 ├── shared/             # Algorithms, registry, schemas, scoring, evidence, calendar (used by both sides)
-├── src/                # React app: pages, visualizer, practice games, coach
+├── sandbox/            # Isolated child process and parser allowlist for generated algorithms
+├── src/                # React app: pages, visualizer, practice games, coach, generated algorithms
 ├── public/             # index.html
 ├── tests/              # Automated tests (node --test)
 ├── evals/              # Agent evaluation: cases, runner, baseline
@@ -382,6 +438,27 @@ week without activity; if the API stops saving, open the Supabase dashboard and 
 | Render | `ID_SECRET`, `ADMIN_TOKEN` | generated by `render.yaml`; keep `ID_SECRET` unchanged |
 | Render | `GEMINI_API_KEY`, `GROQ_API_KEY`, … | your free LLM keys |
 | Vercel | `API_URL` | your Render URL |
+| Render | `ALGORITHM_BUILDER` | `on` (set by `render.yaml`); `off` disables the Algorithm Builder |
+| Render | `SANDBOX_PROVIDER`, `SANDBOX_URL`, `SANDBOX_TOKEN` | optional: your own Judge0 or Piston server for running code |
+| Render | `EMBEDDINGS_PROVIDER`, `EMBEDDINGS_API_KEY` | optional: `gemini` or `mistral` embeddings for retrieval; default `off` (BM25 only) |
+
+### Version 13 additions
+
+1. **Supabase:** run `supabase/schema.sql` again in the SQL Editor. It only adds what is missing: the
+   `generated_algorithms` table (catalog of AI-generated algorithms, with a status check, a unique index on
+   the canonical name and row-level security). Existing tables and data are not changed.
+2. **Render:** a Blueprint sync adds the new variables from `render.yaml`. Nothing else is required: the
+   Algorithm Builder is on, code execution and embeddings are off.
+3. **Admin review:** open `#/admin/algorithms` and paste the `ADMIN_TOKEN` from Render to approve or reject
+   AI-generated algorithms.
+4. **Optional code execution:** host Judge0 CE or Piston yourself (for example on your own machine or a VM;
+   not on Render's free plan, and not on a public instance whose terms forbid this use), then set
+   `SANDBOX_PROVIDER` (`judge0` or `piston`), `SANDBOX_URL` and, if it needs one, `SANDBOX_TOKEN`.
+   The API host never runs student code itself.
+5. **Optional embeddings:** set `EMBEDDINGS_PROVIDER=gemini` (or `mistral`). The existing Gemini or Mistral
+   key is reused unless `EMBEDDINGS_API_KEY` is set. Vectors are cached in the existing `docs` table (a JSON column; pgvector is not needed for a corpus this small); if
+   the provider fails, retrieval falls back to BM25.
+6. **Vercel:** nothing new.
 
 The whole app also runs as a single Render service without Vercel: the API serves the built frontend
 itself, and `API_URL` / `ALLOWED_ORIGINS` are not needed.
@@ -398,7 +475,9 @@ itself, and `API_URL` / `ALLOWED_ORIGINS` are not needed.
 
 - [ ] Expand the algorithm library.
 - [ ] Add AST-based C code analysis.
-- [ ] Introduce secure sandboxed code execution.
+- [x] Introduce secure sandboxed code execution (optional, self-hosted Judge0 or Piston).
+- [x] Grade code in more languages on a rubric.
+- [x] Add algorithms beyond the built-in 22, verified and admin-reviewed.
 - [ ] Add actual runtime and memory benchmarking.
 - [ ] Expand personalized learning analytics.
 - [ ] Improve multi-agent verification.

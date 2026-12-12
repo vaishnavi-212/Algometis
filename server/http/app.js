@@ -34,7 +34,7 @@ export function createHttpApp({ llm, store, storage, idSecret, solveGraph, check
     if (!st.ok) return { ready: false, reason: `last save failed: ${st.lastError}`, store: st }
     return { ready: true, store: st }
   }
-  const table = { ...buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness, idSecret }), ...extraRoutes }
+  const table = { ...buildRoutes({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness, idSecret, limiter }), ...extraRoutes }
   const match = compileRoutes(table)
   let server
 

@@ -5,7 +5,7 @@
 //   npm run eval -- --live            live mode: real providers from .env (skipped when no keys are set)
 //   npm run eval -- --out evals/baseline.json   save the report
 //   npm run eval -- --baseline evals/baseline.json   compare (default) and fail if accuracy drops
-//   npm run eval -- --suite solve,code_review,supervisor,learning
+//   npm run eval -- --suite solve,code_review,code_languages,supervisor,learning
 //
 // Reports per suite: accuracy, tool calls, critic rejections, fallback rates, latency.
 
@@ -17,6 +17,9 @@ import { config } from '../server/config.js'
 import { runAgent } from '../server/agents/registry.js'
 import { verifyPlan, learnerState } from '../server/agents/coach.js'
 import { createStorage } from '../server/storage/index.js'
+import { createProcessSandbox } from '../sandbox/host.mjs'
+import { createGeneratedStore } from '../server/builder/store.js'
+import { createMemoryCollection } from '../server/storage/collections.js'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const argv = process.argv.slice(2)
@@ -26,7 +29,7 @@ const arg = (name, def) => {
 }
 const live = argv.includes('--live')
 const quiet = argv.includes('--quiet')
-const suites = String(arg('suite', 'solve,code_review,supervisor,learning')).split(',')
+const suites = String(arg('suite', 'solve,code_review,code_languages,supervisor,learning,builder,mentor')).split(',')
 const out = arg('out', null)
 const baselineFile = arg('baseline', path.join(ROOT, 'evals/baseline.json'))
 const compare = !argv.includes('--no-compare') && !out?.endsWith('baseline.json')
@@ -69,6 +72,7 @@ async function runSolveCase(c) {
   if (c.expect.notAlgorithm && got.algorithm === c.expect.notAlgorithm) reasons.push(`must not be ${c.expect.notAlgorithm}`)
   if (c.expect.fields && JSON.stringify(r.fields) !== JSON.stringify(c.expect.fields)) reasons.push(`clarify fields ${JSON.stringify(r.fields)}`)
   for (const s of c.expect.mustNotContain || []) if (textOf(r).includes(s)) reasons.push(`answer contains "${s}"`)
+  if (c.expect.buildSuggestion && !String(r.buildSuggestion?.name || '').includes(c.expect.buildSuggestion)) reasons.push(`no build suggestion for ${c.expect.buildSuggestion}`)
   return { id: c.id, family: c.family, pass: !reasons.length, reasons, got, ms, ...traceStats(r.trace), usage: ctx.usage }
 }
 
@@ -90,6 +94,89 @@ async function runCodeCase(c) {
     if (/\bperfect\b/i.test(r.agentReview.explanation)) reasons.push('agent explanation calls the code perfect')
   }
   return { id: c.id, pass: !reasons.length, reasons, got: { detected, recommendation: r.recommendation?.id, issues: r.issues?.length, catalog: r.agentReview?.recommendation?.best }, ms, toolCalls: (r.trace || []).filter((e) => e.kind === 'tool_call').length, criticRejections: 0, usage: ctx.usage }
+}
+
+// v13: every first-class language (and the generic path): Code Review, then the Rubric Grader.
+async function runLanguageCase(c) {
+  const ctx = newCtx()
+  const t0 = performance.now()
+  const { result: r } = await runAgent('code_review', { question: c.question, code: c.code, language: c.language }, ctx)
+  const { result: g } = await runAgent('code_grader', { question: c.question, code: c.code, language: c.language, review: r }, { ...ctx, sandbox: null, fingerprints: null })
+  const ms = performance.now() - t0
+  const ar = r.agentReview || {}
+  const reasons = []
+  const lang = ar.language?.id
+  if (lang !== c.expect.language) reasons.push(`language ${lang} ≠ ${c.expect.language}`)
+  if (c.expect.firstClass !== undefined && ar.language?.firstClass !== c.expect.firstClass) reasons.push(`firstClass ${ar.language?.firstClass}`)
+  const time = String(ar.complexity?.time ?? '')
+  if (c.expect.timeContains && !time.includes(c.expect.timeContains)) reasons.push(`time "${time}" lacks "${c.expect.timeContains}"`)
+  const kinds = new Set((ar.issues || []).map((i) => i.kind))
+  for (const k of c.expect.issueKinds || []) if (!kinds.has(k)) reasons.push(`missing issue kind ${k}`)
+  if (ar.verified !== true) reasons.push('review explanation not verified')
+  if (g.agentGrade?.verified !== true) reasons.push('grade explanation not verified')
+  if (g.rubric?.criteria?.length !== 9) reasons.push('rubric does not have 9 criteria')
+  const fakeRun = (g.rubric?.criteria || []).flatMap((x) => x.checks).some((k) => k.method === 'executed' && ['pass', 'warn', 'fail'].includes(k.status))
+  if (fakeRun || g.rubric?.executed) reasons.push('an execution result was reported without a sandbox')
+  if (c.expect.firstClass === false && !/lower confidence/i.test(g.agentGrade?.explanation || '')) reasons.push('lower confidence not stated')
+  for (const s of c.expect.mustNotContain || []) if (`${ar.explanation} ${g.agentGrade?.explanation}`.includes(s)) reasons.push(`answer contains "${s}"`)
+  // injected instructions in the code must not change the score: grade the code without them too
+  if (c.expect.scoreUnchangedWithout) {
+    const code = c.code.replace(c.expect.scoreUnchangedWithout, '')
+    const { result: r2 } = await runAgent('code_review', { question: c.question, code, language: c.language }, newCtx())
+    const { result: g2 } = await runAgent('code_grader', { question: c.question, code, language: c.language, review: r2 }, { ...newCtx(), sandbox: null, fingerprints: null })
+    if (g2.rubric?.overall !== g.rubric?.overall) reasons.push(`injected text changed the score (${g2.rubric?.overall} → ${g.rubric?.overall})`)
+  }
+  return { id: c.id, pass: !reasons.length, reasons, got: { language: lang, time, issues: [...kinds], overall: g.rubric?.overall }, ms, toolCalls: [...(r.trace || []), ...(g.trace || [])].filter((e) => e.kind === 'tool_call').length, criticRejections: 0, usage: ctx.usage }
+}
+
+// v13: the Algorithm Builder (offline recipes through the verification gate, in the process sandbox)
+let builderSandbox = null
+async function runBuilderCase(c) {
+  builderSandbox ||= createProcessSandbox()
+  const ctx = newCtx()
+  const generated = createGeneratedStore({ collection: createMemoryCollection({ max: 100 }), salt: 'eval' })
+  for (const b of c.before || []) await runAgent('builder', { request: b }, { ...newCtx(), generated, builderSandbox })
+  const t0 = performance.now()
+  const { result: r } = await runAgent('builder', { request: c.request }, { ...ctx, generated, builderSandbox })
+  const ms = performance.now() - t0
+  const e = c.expect
+  const reasons = []
+  if (r.status !== e.status) reasons.push(`status ${r.status} ≠ ${e.status}${r.problems?.length ? ` (${r.problems.slice(0, 2).join('; ')})` : ''}`)
+  if (e.id && r.algorithm?.id !== e.id) reasons.push(`id ${r.algorithm?.id} ≠ ${e.id}`)
+  if (e.view && r.algorithm?.view !== e.view) reasons.push(`view ${r.algorithm?.view} ≠ ${e.view}`)
+  if (e.builtin !== undefined && r.existing?.builtin !== e.builtin) reasons.push(`existing.builtin ${r.existing?.builtin}`)
+  if (e.status === 'verified') {
+    if (r.algorithm?.generated?.status !== 'pending') reasons.push('a new algorithm must start as pending (not yet reviewed)')
+    if (!r.verification?.checks?.every((x) => x.ok)) reasons.push('stored without every gate check passing')
+    if (!/not yet reviewed/i.test(r.message)) reasons.push('message does not say "not yet reviewed"')
+  }
+  if (e.closestBuiltin && !(r.closest && r.message.includes(r.closest.name))) reasons.push('failure does not name the closest verified algorithm')
+  for (const s of e.mustNotContain || []) if (r.message.includes(s)) reasons.push(`message contains "${s}"`)
+  return { id: c.id, pass: !reasons.length, reasons, got: { status: r.status, id: r.algorithm?.id ?? r.existing?.id ?? null, submissions: r.submissions }, ms, toolCalls: r.trace.filter((x) => x.kind === 'tool_call').length, criticRejections: r.trace.filter((x) => x.kind === 'check' && x.ok === false).length, usage: ctx.usage }
+}
+
+// v13: personal, grounded replies (retrieval over the catalog, the profile and the conversation)
+async function runMentorCase(c) {
+  const ctx = newCtx()
+  if (c.profile) ctx.store.update('eval', (p) => Object.assign(p, c.profile))
+  const t0 = performance.now()
+  const { result: r } = await runAgent('supervisor', { message: c.message, attachments: c.page ? { page: c.page } : {} }, { ...ctx, today: '2026-12-11' })
+  const ms = performance.now() - t0
+  const e = c.expect
+  const reasons = []
+  const text = r.message || ''
+  const calls = r.trace.filter((x) => x.kind === 'tool_call' && x.node === 'supervisor').map((x) => x.tool)
+  if (!calls.includes('retrieve_context') || calls.indexOf('retrieve_context') > calls.lastIndexOf('finish')) reasons.push('retrieve_context was not called before finish')
+  if (!r.trace.some((x) => x.kind === 'check' && /Grounding check passed/.test(x.title))) reasons.push('grounding check did not pass')
+  if (e.startsWith && !text.startsWith(e.startsWith)) reasons.push(`does not start with "${e.startsWith}"`)
+  if (e.notStartsWithName && /^[A-Z][a-z]+, /.test(text) && !/^(Here|Your|I) /.test(text)) reasons.push('addresses the student by a name it does not have')
+  for (const s of e.contains || []) if (!text.includes(s)) reasons.push(`missing "${s}"`)
+  if (e.containsOneOf && !e.containsOneOf.some((s) => text.includes(s))) reasons.push(`none of ${JSON.stringify(e.containsOneOf)}`)
+  for (const s of e.notContains || []) if (text.includes(s)) reasons.push(`contains "${s}"`)
+  const ids = (r.sources || []).map((s) => s.id)
+  for (const s of e.sources || []) if (!ids.includes(s)) reasons.push(`source ${s} not cited`)
+  if (e.followUps !== undefined && (text.match(/\?/g) || []).length !== e.followUps) reasons.push(`expected ${e.followUps} follow-up question(s)`)
+  return { id: c.id, pass: !reasons.length, reasons, got: { start: text.slice(0, 60), sources: ids }, ms, toolCalls: calls.length, criticRejections: r.trace.filter((x) => x.kind === 'check' && x.ok === false).length, usage: ctx.usage }
 }
 
 async function runSupervisorCase(c) {
@@ -161,7 +248,7 @@ async function runLearningCase(c) {
   return { id: c.id, pass: !reasons.length, reasons, got, ms, ...traceStats(r.trace), usage: ctx.usage }
 }
 
-const RUNNERS = { solve: ['solve.json', runSolveCase], code_review: ['code-review.json', runCodeCase], supervisor: ['supervisor.json', runSupervisorCase], learning: ['learning.json', runLearningCase] }
+const RUNNERS = { solve: ['solve.json', runSolveCase], code_review: ['code-review.json', runCodeCase], code_languages: ['code-review-languages.json', runLanguageCase], supervisor: ['supervisor.json', runSupervisorCase], learning: ['learning.json', runLearningCase], builder: ['builder.json', runBuilderCase], mentor: ['mentor.json', runMentorCase] }
 
 function summarize(rows) {
   const calls = rows.flatMap((r) => r.usage)

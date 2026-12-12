@@ -13,19 +13,38 @@ import { Command } from '../agent/graphEngine.js'
 import { buildSolveGraph, freshInput } from '../agent/solveGraph.js'
 import { runTutor } from '../agent/tutor.js'
 import { runCodeReviewAgent, CODE_REVIEW_SYSTEM } from './codeReviewAgent.js'
+import { runGraderAgent, CODE_GRADER_SYSTEM } from './graderAgent.js'
 import { EXECUTOR_SYSTEM, TUTOR_SYSTEM } from '../agent/prompts.js'
 import { config } from '../config.js'
 import { Budget, meteredLLM } from './budget.js'
-import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS, COACH_TOOLS, COACH_ASK_TOOLS, QUIZ_TOOLS } from './allowlists.js'
+import { SOLVE_TOOLS, TUTOR_TOOLS, CODE_REVIEW_TOOLS, CODE_GRADER_TOOLS, SUPERVISOR_TOOLS, SPECIALISTS, FAITHFULNESS_TOOLS, COACH_TOOLS, COACH_ASK_TOOLS, QUIZ_TOOLS, BUILDER_TOOLS } from './allowlists.js'
 import { runSupervisor, SUPERVISOR_SYSTEM } from './supervisor.js'
 import { runFaithfulness, FAITHFULNESS_SYSTEM } from './faithfulness.js'
 import { runCoach, runCoachAsk, COACH_SYSTEM } from './coach.js'
 import { runQuiz, QUIZ_SYSTEM } from './quiz.js'
+import { buildSuggestion } from '../algorithms/catalog.js'
+import { runBuilderAgent, BUILDER_SYSTEM, MAX_SUBMISSIONS } from './builderAgent.js'
 
 let defaultSolveGraph = null
 
 /** The Solve agent's conversation step (new message or resume after a clarify question). */
-export async function runSolve({ message, threadId, studentId = 'anonymous' }, { llm, store, solveGraph }) {
+export async function runSolve(task, ctx) {
+  const r = await runSolveGraph(task, ctx)
+  // v13: a story that needs an algorithm outside the 22 built-ins gets the generated one, or an offer to build it
+  if (r && r.status !== 'clarify' && typeof task.message === 'string') {
+    const suggestion = await buildSuggestion(task.message, task.studentId || 'anonymous').catch(() => null)
+    if (!suggestion) return r
+    if (r.status === 'refused' || r.status === 'unmatched') {
+      // it is an algorithms question after all: say so instead of the off-topic or unmatched reply
+      const where = suggestion.algorithm ? `There is an AI-generated version you can open: ${suggestion.algorithm.name} (${suggestion.algorithm.label}).` : suggestion.pending ? 'Another student already asked for it; it is waiting for a teacher’s review.' : suggestion.canBuild ? 'I can build it for you: the Algorithm Builder writes it, checks it against an independent brute-force method, and shows it as AI-generated and not yet reviewed.' : 'Building new algorithms is turned off on this server.'
+      return { ...r, status: 'needs_algorithm', message: `This needs ${suggestion.name}, which is not one of the 22 verified algorithms. ${where}`, buildSuggestion: suggestion }
+    }
+    return { ...r, buildSuggestion: suggestion }
+  }
+  return r
+}
+
+async function runSolveGraph({ message, threadId, studentId = 'anonymous' }, { llm, store, solveGraph }) {
   const graph = solveGraph || (defaultSolveGraph ||= buildSolveGraph())
   threadId ||= crypto.randomUUID()
   const saved = await graph.getState(threadId)
@@ -101,7 +120,31 @@ export const AGENTS = {
     memory: { shortTerm: 'Tool results of this review (the loop reads them before explaining).', longTerm: 'Last 20 reviews per student (detected algorithm, issue kinds): repeated mistakes are flagged as recurring.' },
     verifier: 'Deterministic verifier on explain_for_student: no complexity that no tool reported, the recommended algorithm is named, no claim that the code ran; one revision, then the rule-based explanation. Confidence labels on every metric.',
     offline: 'The static pipeline (analyzeCSubmission) plus a fixed tool plan in server/llm/mock.js; the explanation is composed from tool results.',
-    run: (task, ctx) => runCodeReviewAgent({ question: task.question, code: task.code }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId, budget: ctx.budget }),
+    run: (task, ctx) => runCodeReviewAgent({ question: task.question, code: task.code, language: task.language }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId, budget: ctx.budget }),
+  }),
+  code_grader: defineAgent({
+    id: 'code_grader',
+    name: 'Rubric Grader',
+    role: 'Grades a reviewed submission (C, C++, Java, Python, JS/TS, Go, Rust, C# or another language) on a nine-criterion rubric: runs generated test tiers in an optional self-hosted sandbox, adds neutral similarity notes, and explains the scorecard. Never runs code on the API host.',
+    systemPrompt: CODE_GRADER_SYSTEM,
+    tools: CODE_GRADER_TOOLS,
+    budgets: { maxTurns: 8, maxCalls: 8, maxTokens: 30000, timeMs: 60000 },
+    memory: { shortTerm: 'Tool results of this grading run and the Code Review agent\'s result.', longTerm: 'Structural fingerprints (hashes, no source) of earlier submissions to the same assignment in this deployment.' },
+    verifier: 'Scores come only from score_rubric (code). explain_grade is checked in code: every stated score must be one the rubric gave, the overall score must be stated, no claim that tests ran without a sandbox, no accusation about similarity or AI use, and lower confidence named for non-first-class languages; one revision, then the rule-based explanation.',
+    offline: 'A fixed plan (facts → tests or "not run" → similarity → score → explain) in server/llm/mock.js; the explanation is composed from the rubric.',
+    run: (task, ctx) => runGraderAgent(task, { llm: ctx.llm, sandbox: ctx.sandbox, fingerprints: ctx.fingerprints, studentId: ctx.studentId, salt: ctx.salt, budget: ctx.budget, executionAllowed: ctx.executionAllowed !== false, executionDeniedReason: ctx.executionDeniedReason }),
+  }),
+  builder: defineAgent({
+    id: 'builder',
+    name: 'Algorithm Builder',
+    role: 'When a problem or a piece of code needs an algorithm outside the 22 verified built-ins (KMP, Union-Find, N-Queens, max flow, tries…), writes it as a structured spec with a step generator, runs it through a verification gate in an isolated process, and stores it as AI-generated and not yet reviewed until an admin approves it.',
+    systemPrompt: BUILDER_SYSTEM,
+    tools: BUILDER_TOOLS,
+    budgets: { maxTurns: 10, maxCalls: 10, maxTokens: 60000, timeMs: 90000 },
+    memory: { shortTerm: 'Gate results of each submission in this run.', longTerm: 'The generated-algorithm catalog (specs, verification results, review status; the creator only as a salted hash).' },
+    verifier: `The verification gate (server/builder/verify.js) in code: restricted-code parser, input schema, step format and view contract, determinism, an independent oracle on random and edge inputs, and complexity growth. ${MAX_SUBMISSIONS} submissions at most (the first and two revisions). report_result is checked against what the tools established.`,
+    offline: 'Hand-written recipes (server/builder/recipes.js) submitted through the same gate; with no recipe, an honest failure that names the closest verified algorithm.',
+    run: (task, ctx) => runBuilderAgent(task, { llm: ctx.llm, generated: ctx.generated, sandbox: ctx.builderSandbox, studentId: ctx.studentId, budget: ctx.budget }),
   }),
   faithfulness: defineAgent({
     id: 'faithfulness',

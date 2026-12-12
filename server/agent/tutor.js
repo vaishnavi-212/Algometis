@@ -4,9 +4,9 @@
 
 import { runToolLoop } from './toolLoop.js'
 import { TUTOR_SYSTEM } from './prompts.js'
-import { ALGORITHMS } from '../../shared/registry.js'
-import { GENERATORS } from '../../shared/algorithms/index.js'
-import { runAlgorithm, summarizeRun } from '../../shared/evidence.js'
+// v13: algorithms come from the one catalog interface (the 22 built-ins plus generated algorithms the
+// student may see; generated ones run in the process sandbox)
+import { getAlgorithmFor, runAlgorithm, summarizeRun, codeFor } from '../algorithms/catalog.js'
 import { jsonSafe } from '../../shared/util.js'
 import { config } from '../config.js'
 import { T } from './trace.js'
@@ -26,12 +26,12 @@ export const TUTOR_TOOL_DEFS = [
 ]
 
 export async function runTutor({ llm, store, studentId, algoId, input, stepIndex, question, history = [] }) {
-  const A = ALGORITHMS[algoId]
+  const A = await getAlgorithmFor(algoId, studentId)
   if (!A) return { error: `Unknown algorithm ${algoId}` }
-  const run = runAlgorithm(algoId, input)
+  const run = await runAlgorithm(algoId, input, { studentId })
   if (!run.ok) return { error: `Current input is invalid: ${run.errors.join('; ')}` }
   const steps = run.steps
-  const code = GENERATORS[algoId].code.javascript
+  const code = (await codeFor(algoId, studentId)).javascript
   const idx = Math.max(0, Math.min(steps.length - 1, Number(stepIndex) || 0))
   const actions = []
   const describe = (i) => {
@@ -54,14 +54,14 @@ export async function runTutor({ llm, store, studentId, algoId, input, stepIndex
       actions.push({ type: 'jump', index })
       return { ok: true, index, step: describe(index) }
     },
-    run_with_custom_input: (args) => {
+    run_with_custom_input: async (args) => {
       const { input: newInput, error } = readInput(args)
       if (error) return { error }
-      const r = runAlgorithm(algoId, newInput, { count: true }) // the browser re-runs it with full frames
+      const r = await runAlgorithm(algoId, newInput, { count: true, studentId }) // the browser re-runs it with full frames
       if (r.ok) actions.push({ type: 'load_input', input: newInput })
-      return summarizeRun(r)
+      return summarizeRun(r, A.name)
     },
-    get_algorithm_info: () => ({ name: A.name, complexity: A.complexity, whenToUse: A.whenToUse, pitfalls: A.pitfalls }),
+    get_algorithm_info: () => ({ name: A.name, complexity: A.complexity, whenToUse: A.whenToUse, pitfalls: A.pitfalls, ...(A.generated ? { generated: A.generated.label, description: A.description } : {}) }),
   }
   const messages = [{ role: 'user', content: `Current input (JSON): ${JSON.stringify(input)}` }, { role: 'assistant', content: 'Got it.' }, ...history.slice(-6).map((h) => ({ role: h.role === 'tutor' ? 'assistant' : 'user', content: String(h.text).slice(0, 2000) })), { role: 'user', content: `${question}\n\n(Current step ${idx + 1}: ${steps[idx].message})` }]
   const loop = await runToolLoop({

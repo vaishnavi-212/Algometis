@@ -147,6 +147,16 @@ export function buildConfig(env = process.env) {
     // and the admin token for metrics, run traces and provider details.
     idSecret: String(env.ID_SECRET || '').trim(),
     adminToken: String(env.ADMIN_TOKEN || '').trim(),
+    // v13: optional self-hosted code sandbox for executed grading (off unless both are set)
+    sandbox: { provider: String(env.SANDBOX_PROVIDER || '').trim().toLowerCase(), url: String(env.SANDBOX_URL || '').trim(), token: String(env.SANDBOX_TOKEN || '').trim(), timeoutMs: num(env.SANDBOX_TIMEOUT_MS, 20000, { min: 1000, int: true }) },
+    // v13: optional embeddings for the Mentor/Coach retriever (off by default; BM25 is always available)
+    embeddings: (() => {
+      const provider = String(env.EMBEDDINGS_PROVIDER || 'off').trim().toLowerCase()
+      const reuse = provider === 'gemini' ? env.GEMINI_API_KEY : provider === 'mistral' ? env.MISTRAL_API_KEY : ''
+      return { provider, apiKey: String(env.EMBEDDINGS_API_KEY || reuse || '').trim(), model: String(env.EMBEDDINGS_MODEL || '').trim() || undefined, dims: num(env.EMBEDDINGS_DIMS, 256, { min: 32, max: 3072, int: true }), timeoutMs: num(env.EMBEDDINGS_TIMEOUT_MS, 2500, { min: 200, max: 20000, int: true }) }
+    })(),
+    // v13: the Algorithm Builder (generated code runs only in a permission-restricted child process)
+    builder: { enabled: !/^(0|off|false|no)$/i.test(String(env.ALGORITHM_BUILDER ?? 'on').trim()), timeoutMs: num(env.BUILDER_RUN_TIMEOUT_MS, 2000, { min: 200, max: 10000, int: true }), heapMb: num(env.BUILDER_HEAP_MB, 64, { min: 16, max: 256, int: true }) },
     // v10 per-run budget (all agents of one request together) and optional prices for cost estimates
     runTokenBudget: num(env.RUN_TOKEN_BUDGET, 200000, { min: 1000, int: true }),
     llmPrices: parsePrices(env.LLM_PRICES),
@@ -158,6 +168,9 @@ export function buildConfig(env = process.env) {
         agent: { capacity: num(env.RATE_LIMIT_MAX, 40, { min: 1 }), windowMs: num(env.RATE_LIMIT_WINDOW_MS, 5 * 60 * 1000, { min: 1000 }) },
         rescore: { capacity: num(env.RATE_LIMIT_RESCORE_MAX, 300, { min: 1 }), windowMs: num(env.RATE_LIMIT_RESCORE_WINDOW_MS, 60 * 1000, { min: 1000 }) },
         write: { capacity: num(env.RATE_LIMIT_WRITE_MAX, 120, { min: 1 }), windowMs: num(env.RATE_LIMIT_WRITE_WINDOW_MS, 60 * 1000, { min: 1000 }) },
+        // v13: stricter classes for sandbox execution (checked only when a sandbox is configured) and the Algorithm Builder
+        execute: { capacity: num(env.RATE_LIMIT_EXECUTE_MAX, 6, { min: 1 }), windowMs: num(env.RATE_LIMIT_EXECUTE_WINDOW_MS, 10 * 60 * 1000, { min: 1000 }) },
+        builder: { capacity: num(env.RATE_LIMIT_BUILDER_MAX, 4, { min: 1 }), windowMs: num(env.RATE_LIMIT_BUILDER_WINDOW_MS, 15 * 60 * 1000, { min: 1000 }) },
       },
     },
     agent: { maxExecutorTurns: num(env.AGENT_MAX_TURNS, 12, { min: 1, max: 50, int: true }), maxRevisions: 2, maxClarifyRounds: 2, maxTutorTurns: 6, faithfulness: !/^(0|off|false|no)$/i.test(String(env.FAITHFULNESS_CRITIC ?? 'on').trim()) },

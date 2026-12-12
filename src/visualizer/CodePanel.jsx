@@ -41,7 +41,7 @@ export function CodeLines({ code, lang, activeLine }) {
   ))
 }
 
-export function CodePanel({ code, lang, onLang, activeLine, title }) {
+export function CodePanel({ code, lang, onLang, activeLine, title, langs = ['javascript', 'python'] }) {
   const body = useRef(null)
   const [copied, setCopied] = useState(false)
   useEffect(() => {
@@ -56,7 +56,7 @@ export function CodePanel({ code, lang, onLang, activeLine, title }) {
       <div className="code-h">
         <span className="ttl">{title}</span>
         <span className="chip cyan">line {activeLine || '–'}</span>
-        {['javascript', 'python'].map((l) => (
+        {langs.map((l) => (
           <button key={l} className={l === lang ? 'on' : ''} onClick={() => onLang(l)}>
             {l === 'javascript' ? 'JS' : 'Python'}
           </button>

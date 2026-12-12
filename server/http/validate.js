@@ -76,7 +76,14 @@ export function validateAnalyzeCode(body) {
   const question = optString(body, 'question', 12000).trim()
   const code = optString(body, 'code', 50000).trim()
   if (!question || !code) throw badRequest('Both assignment question and C code are required.')
-  return { question, code, studentId: studentIdOf(body) }
+  // v13: optional language ("auto" or a language name/alias); absent means the v8 behaviour (C unless
+  // the code is confidently another language)
+  let language
+  if (body.language !== undefined && body.language !== null) {
+    if (typeof body.language !== 'string' || body.language.length > 40) throw badRequest('language must be a short string')
+    language = body.language.trim().toLowerCase() || 'auto'
+  }
+  return { question, code, studentId: studentIdOf(body), ...(language !== undefined ? { language } : {}) }
 }
 
 export function validateTutor(body) {
@@ -272,4 +279,29 @@ export function validateSessionDone(body) {
   if (!/^\d{4}-\d{2}-\d{2}:[a-z0-9_]{1,40}:(learn|practice|review|quiz|revise)$/.test(sessionId)) throw badRequest('sessionId is required')
   if (typeof body.done !== 'boolean') throw badRequest('done must be true or false')
   return { sessionId, done: body.done, today: todayOf(body.today) }
+}
+
+// ---------- v13: the Algorithm Builder and the generated catalog ----------
+const GEN_ID_RE = /^[a-z][a-z0-9_]{1,47}$/
+export function validateBuild(body) {
+  requireObject(body)
+  const request = optString(body, 'request', 2000).trim()
+  const name = optString(body, 'name', 120).trim() || null
+  if (!request && !name) throw badRequest('Describe the algorithm you need (request or name).')
+  return { request: request || name, name, studentId: studentIdOf(body) }
+}
+export function validateAlgorithmId(id) {
+  if (typeof id !== 'string' || !GEN_ID_RE.test(id)) throw badRequest('invalid algorithm id')
+  return id
+}
+export function validateAlgorithmRun(body) {
+  requireObject(body)
+  if (!body.input || typeof body.input !== 'object' || Array.isArray(body.input)) throw badRequest('input must be an object')
+  if (JSON.stringify(body.input).length > 20000) throw badRequest('input is too large')
+  return { input: body.input, studentId: studentIdOf(body) }
+}
+export function validateReview(body) {
+  if (body === undefined || body === null) return { note: '' }
+  requireObject(body)
+  return { note: optString(body, 'note', 500).trim() }
 }

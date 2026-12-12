@@ -25,6 +25,14 @@ import { createCheckpointer, createMemoryCollection } from '../storage/collectio
 import { dueReviews } from '../agents/spaced.js'
 import { calendarView, progressSummary, normalizePrefs, normalizeEvent, toIcs, addDays } from '../../shared/calendar.js'
 import { addEvent, removeEvent, markReviewDone } from '../agents/coach.js'
+import { createSandbox } from '../review/sandbox.js'
+import { clientKey } from './rateLimit.js'
+import { createProcessSandbox } from '../../sandbox/host.mjs'
+import { createGeneratedStore } from '../builder/store.js'
+import { configureCatalog, refreshCatalog, listAlgorithms, getAlgorithmFor, codeFor, runAlgorithm as runCatalogAlgorithm, isBuiltin, hasAlgorithm, buildSuggestion } from '../algorithms/catalog.js'
+import { identifyNeed } from '../builder/needs.js'
+import { createEmbedder } from '../rag/embeddings.js'
+import { createRetriever } from '../rag/retriever.js'
 
 /** Serialises work per key (one conversation thread at a time). */
 export function createKeyedLock() {
@@ -93,7 +101,7 @@ export function buildRoutes(args) {
   return withProfiles(buildRouteTable(args), args.store)
 }
 
-function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness, idSecret }) {
+function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, metrics, readiness, idSecret, limiter = null }) {
   const threads = createKeyedLock()
   // v10: signed student ids (transparent upgrade) and the admin guard
   const signer = createIdSigner(cfg.idSecret || idSecret || crypto.randomBytes(32).toString('hex'))
@@ -110,6 +118,31 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
     return { ...st, chain: st.chain.map((c) => ({ ...c, key: null, lastError: null })) }
   }
   const traces = storage?.traces
+  // v13: the optional self-hosted sandbox (null = static grading only) and the fingerprint store
+  let sandbox = null
+  let sandboxError = null
+  try {
+    sandbox = createSandbox({ ...(cfg.sandbox || {}) })
+  } catch (e) {
+    sandboxError = e.message
+  }
+  const fingerprints = storage?.collection ? storage.collection('fingerprints', { max: 5000 }) : null
+  const executionGate = (req) => {
+    if (!sandbox) return { allowed: true }
+    const r = limiter ? limiter.take('execute', clientKey(req, cfg.trustProxy)) : { ok: true }
+    return r.ok ? { allowed: true } : { allowed: false, reason: `Execution rate limit reached (sandbox runs are limited per client); try again in ${r.retryAfterSec} s. Static checks are shown.` }
+  }
+  // v13: the generated-algorithm catalog and the process sandbox that runs generated code
+  const builderCfg = { enabled: true, timeoutMs: 2000, heapMb: 64, ...(cfg.builder || {}) }
+  const generated = storage?.collection ? createGeneratedStore({ collection: storage.collection('generated_algorithms', { max: 500 }), salt: cfg.idSecret || idSecret || '' }) : null
+  const builderSandbox = builderCfg.enabled ? createProcessSandbox({ heapMb: builderCfg.heapMb }) : null
+  const builderReady = !!(generated && builderSandbox?.available)
+  const builderOff = !builderCfg.enabled ? 'The Algorithm Builder is turned off on this server (ALGORITHM_BUILDER=off).' : !builderSandbox?.available ? 'The Algorithm Builder needs Node’s permission model (Node 20 or newer) to isolate generated code; it is off on this server.' : !generated ? 'No storage for generated algorithms.' : null
+  configureCatalog({ generated, sandbox: builderSandbox, timeoutMs: builderCfg.timeoutMs })
+  const catalogLoaded = refreshCatalog().catch(() => 0)
+  // v13: the Mentor/Coach retriever (BM25; blended with embeddings when EMBEDDINGS_PROVIDER is set)
+  const embedder = createEmbedder({ ...(cfg.embeddings || {}), cache: storage?.collection ? storage.collection('embeddings', { max: 5000 }) : null })
+  const retriever = createRetriever({ embedder })
   /** Persist a run record (best-effort: a storage error never fails the request). No copy is made:
    *  the record is encoded (Infinity-safe, server/storage/codec.js) when the batch is written. */
   const saveRun = (runId, record) => traces?.put(runId, { runId, ...record }).catch(() => {})
@@ -133,7 +166,7 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
       send?.(ev)
     }
     emit({ type: 'start', runId, threadId, at: t0 })
-    const ctx = { llm: withDeadline(llm, deadline()), store, solveGraph, checkpointer, studentId: v.studentId, usage, runBudget: runBudget(), today: v.today } // v.studentId is already resolved
+    const ctx = { llm: withDeadline(llm, deadline()), store, solveGraph, checkpointer, studentId: v.studentId, usage, runBudget: runBudget(), today: v.today, retriever } // v.studentId is already resolved
     const { result, budget } = await withEvents(emit, () => runAgent('supervisor', { message: v.message, threadId, attachments: v.attachments }, ctx))
     const usageSummary = summarizeUsage(usage, pricing)
     const response = jsonSafe({ ...result, runId, usage: usageSummary, budget, runBudget: ctx.runBudget.snapshot() })
@@ -156,7 +189,7 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
   }
 
   return {
-    'GET /api/health': async ({ req }) => ({ ok: true, provider: llm.provider, label: llm.label, model: llm.model, offlineDemo: !!llm.isMock, llm: llmStatus(req) }),
+    'GET /api/health': async ({ req }) => ({ ok: true, provider: llm.provider, label: llm.label, model: llm.model, offlineDemo: !!llm.isMock, llm: llmStatus(req), retrieval: retriever.method }),
 
     'GET /api/health/ready': async () => {
       const r = readiness()
@@ -210,8 +243,8 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
       return jsonSafe({ scoring, evidence, chosen: scoring.best, evidenceNote: evidence ? null : 'The new best algorithm cannot run on the current data (e.g. it needs different data); edit the data to see measurements.' })
     },
 
-    'POST /api/agent/analyze-code': async ({ body, res }) => {
-      const { question, code, studentId: rawId } = V.validateAnalyzeCode(body)
+    'POST /api/agent/analyze-code': async ({ req, body, res }) => {
+      const { question, code, studentId: rawId, language } = V.validateAnalyzeCode(body)
       const studentId = resolveStudent(rawId, res)
       try {
         // v10: the Code Review agent (tool loop + verifier). Its response is analyzeCSubmission's report
@@ -219,10 +252,18 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
         const t0 = Date.now()
         const usage = []
         const runId = crypto.randomUUID()
-        const { result } = await runAgent('code_review', { question, code }, { llm: withDeadline(llm, deadline()), baseLlm: llm, store, studentId, usage, runBudget: runBudget() })
+        const rb = runBudget()
+        const { result } = await runAgent('code_review', { question, code, language }, { llm: withDeadline(llm, deadline()), baseLlm: llm, store, studentId, usage, runBudget: rb })
+        // v13: the Rubric Grader scores the same submission (fields added; the v8/v10 fields are unchanged)
+        const gate = executionGate(req)
+        const { result: grade } = await runAgent('code_grader', { question, code, language, review: result }, { llm: withDeadline(llm, deadline()), baseLlm: llm, usage, runBudget: rb, studentId, sandbox, fingerprints, salt: cfg.idSecret || idSecret || '', executionAllowed: gate.allowed, executionDeniedReason: gate.reason })
         const usageSummary = summarizeUsage(usage, pricing)
-        saveRun(runId, { kind: 'code_review', startedAt: t0, ms: Date.now() - t0, status: result.status, detected: result.agentReview?.detected?.id ?? null, recommended: result.agentReview?.recommendation?.best ?? null, toolSteps: result.agentReview?.toolSteps, trace: result.trace, usage, usageSummary })
-        return { ...result, runId, usage: usageSummary }
+        const trace = [...result.trace, ...grade.trace]
+        saveRun(runId, { kind: 'code_review', startedAt: t0, ms: Date.now() - t0, status: result.status, language: result.agentReview?.language?.id ?? null, detected: result.agentReview?.detected?.id ?? null, recommended: result.agentReview?.recommendation?.best ?? null, overall: grade.rubric?.overall ?? null, executed: !!grade.execution?.ran, toolSteps: [...(result.agentReview?.toolSteps || []), ...(grade.agentGrade?.toolSteps || [])], trace, usage, usageSummary })
+        // v13: code that needs an algorithm outside the catalog gets the generated one or an offer to build it
+        const detectedKnown = !!result.agentReview?.detected?.id && isBuiltin(result.agentReview.detected.id)
+        const buildHint = detectedKnown ? null : await buildSuggestion(`${question}\n${code.slice(0, 4000)}`, studentId).catch(() => null)
+        return { ...result, rubric: grade.rubric, execution: grade.execution, similarity: grade.similarity, agentGrade: grade.agentGrade, sandbox: { configured: !!sandbox, provider: sandbox?.provider || null, error: sandboxError }, ...(buildHint ? { buildSuggestion: buildHint } : {}), trace, runId, usage: usageSummary }
       } catch (e) {
         // analyzeCSubmission throws plain Errors only for invalid submissions (v8 behaviour: 400 + message)
         if (e instanceof Error && /required|too large/i.test(e.message)) return [400, { error: e.message }]
@@ -273,7 +314,7 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
     },
     'POST /api/agent/quiz': async ({ body, res }) => {
       const v = V.validateQuiz(body)
-      if (v.algorithmId && !Object.hasOwn(ALGORITHMS, v.algorithmId)) throw new HttpError(400, 'unknown algorithmId')
+      if (v.algorithmId && !hasAlgorithm(v.algorithmId)) throw new HttpError(400, 'unknown algorithmId')
       const studentId = resolveStudent(v.studentId, res)
       return agentRun('quiz', { algorithmId: v.algorithmId, count: v.count }, studentId, (r) => ({ questions: r.questions?.length, source: r.source }))
     },
@@ -285,6 +326,85 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
 
     // v10: the agent registry (roles, tools, budgets, memory, verifier, offline path) for the UI and docs
     'GET /api/agents': async () => ({ agents: listAgents() }),
+
+    // ---------- v13: the Algorithm Builder and the generated catalog ----------
+    'POST /api/agent/build-algorithm': async ({ body, res }) => {
+      const v = V.validateBuild(body)
+      const studentId = resolveStudent(v.studentId, res)
+      if (!builderReady) return [503, { error: builderOff, status: 'unavailable' }]
+      await catalogLoaded
+      const t0 = Date.now()
+      const usage = []
+      const runId = crypto.randomUUID()
+      const { result } = await runAgent('builder', { request: v.request, name: v.name }, { llm: withDeadline(llm, deadline()), baseLlm: llm, studentId, usage, runBudget: runBudget(), generated, builderSandbox })
+      const usageSummary = summarizeUsage(usage, pricing)
+      saveRun(runId, { kind: 'builder', startedAt: t0, ms: Date.now() - t0, status: result.status, algorithmId: result.algorithm?.id ?? result.existing?.id ?? null, submissions: result.submissions, toolSteps: result.toolSteps, trace: result.trace, usage, usageSummary })
+      return jsonSafe({ ...result, runId, usage: usageSummary })
+    },
+    /** Every algorithm this student may see: the 22 built-ins plus approved (and their own pending) generated ones. */
+    'GET /api/algorithms': async ({ url, res }) => {
+      await catalogLoaded
+      const raw = url.searchParams.get('studentId')
+      const studentId = raw ? resolveStudent(V.validateProfileId(raw), res) : 'anonymous'
+      const all = await listAlgorithms(studentId)
+      return { builder: { available: builderReady, reason: builderOff }, algorithms: all.filter((a) => a.generated) }
+    },
+    /** One generated algorithm with its code panel and the verified sample run (steps for the visualizer). */
+    'GET /api/algorithms/:id': async ({ params, url, res }) => {
+      await catalogLoaded
+      const id = V.validateAlgorithmId(params.id)
+      if (isBuiltin(id)) return [400, { error: 'Built-in algorithms are served by /api/catalog and run in the browser.' }]
+      const raw = url.searchParams.get('studentId')
+      const studentId = raw ? resolveStudent(V.validateProfileId(raw), res) : 'anonymous'
+      const entry = await getAlgorithmFor(id, studentId)
+      if (!entry) throw new HttpError(404, 'algorithm not found')
+      const code = await codeFor(id, studentId)
+      const run = await runCatalogAlgorithm(id, entry.sample, { studentId })
+      return jsonSafe({ algorithm: entry, code, run })
+    },
+    /** Run a generated algorithm on the student's own input (in the process sandbox; 'execute' rate class). */
+    'POST /api/algorithms/:id/run': async ({ params, body, res }) => {
+      await catalogLoaded
+      const id = V.validateAlgorithmId(params.id)
+      const v = V.validateAlgorithmRun(body)
+      const studentId = resolveStudent(v.studentId, res)
+      if (isBuiltin(id)) return [400, { error: 'Built-in algorithms run in the browser.' }]
+      const entry = await getAlgorithmFor(id, studentId)
+      if (!entry) throw new HttpError(404, 'algorithm not found')
+      const run = await runCatalogAlgorithm(id, v.input, { studentId })
+      if (!run.ok) return [400, { error: run.errors.join(' '), errors: run.errors }]
+      return jsonSafe({ algorithm: entry, run })
+    },
+    /** Does this text need an algorithm outside the catalog? (the UI offers the Builder) */
+    'POST /api/algorithms/need': async ({ body }) => {
+      V.requireObject(body)
+      const text = typeof body.text === 'string' ? body.text.slice(0, 4000) : ''
+      return { need: identifyNeed(text), builder: { available: builderReady, reason: builderOff } }
+    },
+    // admin review (human in the loop): pending algorithms become visible to everyone only once approved
+    'GET /api/admin/generated': async ({ req }) => {
+      admin.require(req, 'the generated-algorithm review')
+      const all = generated ? await generated.all() : []
+      return jsonSafe({ algorithms: all.map((r) => ({ id: r.id, name: r.spec.name, category: r.spec.category, status: r.status, createdAt: r.createdAt, reviewedAt: r.reviewedAt || null, reviewNote: r.reviewNote || '', request: r.request, complexity: r.spec.complexity, view: r.spec.view, description: r.spec.description, checks: (r.verification?.checks || []).map((c) => ({ name: c.name, ok: c.ok, detail: c.detail })), source: r.spec.source })) })
+    },
+    'POST /api/admin/generated/:id/approve': async ({ req, params, body }) => {
+      admin.require(req, 'the generated-algorithm review')
+      const id = V.validateAlgorithmId(params.id)
+      const { note } = V.validateReview(body)
+      const rec = generated ? await generated.setStatus(id, 'approved', note) : null
+      if (!rec) throw new HttpError(404, 'algorithm not found')
+      await refreshCatalog()
+      return { id, status: rec.status }
+    },
+    'POST /api/admin/generated/:id/reject': async ({ req, params, body }) => {
+      admin.require(req, 'the generated-algorithm review')
+      const id = V.validateAlgorithmId(params.id)
+      const { note } = V.validateReview(body)
+      const rec = generated ? await generated.setStatus(id, 'rejected', note) : null
+      if (!rec) throw new HttpError(404, 'algorithm not found')
+      await refreshCatalog()
+      return { id, status: rec.status }
+    },
 
     // v10: the Supervisor agent as one JSON response (same run as the stream below)
     'POST /api/agent/supervisor': async ({ body, res }) => {
@@ -420,7 +540,7 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
     'POST /api/profile/:id/studied': async ({ params, body, res }) => {
       const id = resolveStudent(V.validateProfileId(params.id), res)
       const { algoId } = V.validateStudied(body)
-      if (!Object.hasOwn(ALGORITHMS, algoId)) return [400, { error: 'unknown algoId' }]
+      if (!Object.hasOwn(ALGORITHMS, algoId) && !(await getAlgorithmFor(algoId, id))) return [400, { error: 'unknown algoId' }]
       store.recordStudied(id, algoId)
       return store.getProfile(id)
     },

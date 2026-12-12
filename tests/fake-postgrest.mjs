@@ -4,10 +4,10 @@
 // DELETE with filters. It checks the apikey header, can be switched "down" (503), and counts requests.
 import http from 'node:http'
 
-const PK = { profiles: ['id'], docs: ['ns', 'k'] }
+const PK = { profiles: ['id'], docs: ['ns', 'k'], generated_algorithms: ['id'] }
 
 export async function startFakePostgrest({ key = 'service-key-for-tests' } = {}) {
-  const tables = { profiles: new Map(), docs: new Map() }
+  const tables = { profiles: new Map(), docs: new Map(), generated_algorithms: new Map() }
   const state = { down: false, requests: [], delayMs: 0 }
   const pk = (table, row) => PK[table].map((c) => String(row[c])).join('\u0000')
 

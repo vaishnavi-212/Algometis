@@ -21,6 +21,8 @@
 
 import { ALGORITHMS, CATEGORIES } from '../../shared/registry.js'
 import { LEARNING } from '../../shared/learning.js'
+// v13: the catalog interface (approved generated algorithms can be searched and planned like built-ins)
+import { getAlgorithm, algorithmIds, hasAlgorithm, learningFor } from '../algorithms/catalog.js'
 import { runToolLoop } from '../agent/toolLoop.js'
 import { T } from '../agent/trace.js'
 import { emitTrace } from '../agent/events.js'
@@ -121,7 +123,7 @@ export function levelAssumed(level, known) {
 /** Everything the plan is based on, from long-term memory. */
 export function learnerState(profile, now = Date.now()) {
   const history = quizHistory(profile)
-  const studied = Object.keys(profile?.studied || {}).filter((k) => Object.hasOwn(ALGORITHMS, k))
+  const studied = Object.keys(profile?.studied || {}).filter((k) => hasAlgorithm(k))
   const quizzed = Object.keys(history.perAlgorithm)
   const weak = Object.entries(history.perAlgorithm)
     .filter(([, v]) => v.total >= 1 && (v.accuracy ?? 1) < 0.6)
@@ -149,7 +151,7 @@ export function verifyPlan(items, state) {
   const seen = new Set()
   const known = new Set([...state.studied, ...state.quizzed, ...(state.assumed || [])])
   items.forEach((it, i) => {
-    if (!Object.hasOwn(ALGORITHMS, it.algorithmId)) return problems.push(`Item ${i + 1}: "${it.algorithmId}" is not in the catalog.`)
+    if (!hasAlgorithm(it.algorithmId)) return problems.push(`Item ${i + 1}: "${it.algorithmId}" is not in the catalog.`)
     if (seen.has(it.algorithmId)) problems.push(`Item ${i + 1}: ${it.algorithmId} appears twice.`)
     if (!String(it.reason || '').trim()) problems.push(`Item ${i + 1}: give a reason.`)
     if (it.action === 'review' && !known.has(it.algorithmId)) problems.push(`Item ${i + 1}: ${it.algorithmId} cannot be reviewed; the student has not met it yet (use "learn").`)
@@ -221,7 +223,7 @@ export function proposePlan(state, { goal } = {}) {
 export function calendarForAgent(profile, today, days = 14) {
   const view = calendarView(profile, { today })
   const end = addDays(today, days)
-  const nm = (id) => ALGORITHMS[id]?.name || id
+  const nm = (id) => getAlgorithm(id)?.name || id
   return {
     today,
     weekday: WEEKDAYS[new Date(`${today}T00:00:00Z`).getUTCDay()],
@@ -265,8 +267,11 @@ export async function runCoach({ goal, today: todayIn } = {}, { llm, store, stud
     }),
     search_catalog: async ({ query, category, difficulty }) => {
       const q = String(query || '').toLowerCase()
-      const hits = ids.filter((id) => (!category || ALGORITHMS[id].category === category) && (!difficulty || LEARNING[id].difficulty === difficulty) && (!q || `${id} ${ALGORITHMS[id].name} ${ALGORITHMS[id].whenToUse}`.toLowerCase().includes(q)))
-      return { results: hits.slice(0, 12).map((id) => ({ id, name: ALGORITHMS[id].name, category: ALGORITHMS[id].category, difficulty: LEARNING[id].difficulty, studied: state.studied.includes(id) })) }
+      const hits = algorithmIds().filter((id) => {
+        const A = getAlgorithm(id)
+        return (!category || A.category === category) && (!difficulty || learningFor(id).difficulty === difficulty) && (!q || `${id} ${A.name} ${A.whenToUse}`.toLowerCase().includes(q))
+      })
+      return { results: hits.slice(0, 12).map((id) => ({ id, name: getAlgorithm(id).name, category: getAlgorithm(id).category, difficulty: learningFor(id).difficulty, studied: state.studied.includes(id), ...(getAlgorithm(id).generated ? { generated: getAlgorithm(id).generated.label } : {}) })) }
     },
     get_prerequisites: async ({ algorithmId }) => ({ algorithmId, prerequisites: prereqs(algorithmId), missing: prereqs(algorithmId).filter((p) => !state.studied.includes(p) && !state.quizzed.includes(p)) }),
     get_quiz_history: async () => state.history,
@@ -381,7 +386,7 @@ export const COACH_ASK_TOOL_DEFS = [
 ]
 export { COACH_ASK_TOOLS }
 
-const nm = (id) => ALGORITHMS[id]?.name || CATEGORIES.find((c) => c.id === id)?.label || id
+const nm = (id) => getAlgorithm(id)?.name || CATEGORIES.find((c) => c.id === id)?.label || id
 const when = (today, day) => {
   const d = daysBetween(today, day)
   return d === 0 ? 'today' : d === 1 ? 'tomorrow' : d === -1 ? 'yesterday' : d < 0 ? `${-d} days ago` : `in ${d} days`

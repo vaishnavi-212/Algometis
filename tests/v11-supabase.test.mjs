@@ -193,3 +193,21 @@ test('migration script: local profiles (JSON file) are copied to the database; -
   assert.equal(db.tables.profiles.get('s_a').data.studied.bfs.count, 2)
   assert.ok(!db.tables.profiles.has('__proto__'))
 })
+
+test('supabase storage (v13): generated algorithms live in their own table, with status and a hashed creator', async (t) => {
+  const db = await startFakePostgrest()
+  t.after(() => db.close())
+  const { createGeneratedStore } = await import('../server/builder/store.js')
+  const s = open(db)
+  const g = createGeneratedStore({ collection: s.collection('generated_algorithms'), salt: 'x' })
+  const spec = { id: 'demo_algo', name: 'Demo algorithm', aliases: ['demo'], code: { javascript: 'function f() {} //@a' } }
+  const { record } = await g.addVerified({ spec, verification: { checks: [] }, sample: null, studentId: 'stu_1', request: 'demo' })
+  const row = db.tables.generated_algorithms.get('demo_algo')
+  assert.equal(row.status, 'pending')
+  assert.equal(row.canonical, record.canonical)
+  assert.notEqual(row.created_by, 'stu_1')
+  await g.setStatus('demo_algo', 'approved')
+  assert.equal(db.tables.generated_algorithms.get('demo_algo').status, 'approved')
+  const other = createGeneratedStore({ collection: open(db).collection('generated_algorithms'), salt: 'x' })
+  assert.equal((await other.approved()).length, 1, 'another instance sees the approved algorithm')
+})

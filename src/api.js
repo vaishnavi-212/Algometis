@@ -143,7 +143,7 @@ export const api = {
   health: () => request('GET', '/api/health'),
   catalog: () => request('GET', '/api/catalog'),
   solve: (threadId, message) => request('POST', '/api/agent/solve', { threadId, message, studentId: studentId() }),
-  analyzeCode: (question, code) => request('POST', '/api/agent/analyze-code', { question, code, studentId: studentId() }),
+  analyzeCode: (question, code, language) => request('POST', '/api/agent/analyze-code', { question, code, studentId: studentId(), ...(language ? { language } : {}) }),
   rescore: (body) => request('POST', '/api/rescore', body),
   tutor: (body) => request('POST', '/api/agent/tutor', { ...body, studentId: studentId() }),
   profile: () => request('GET', `/api/profile/${studentId()}?today=${localToday()}`),
@@ -163,6 +163,13 @@ export const api = {
   askCoach: (message, threadId) => request('POST', '/api/agent/supervisor', { message, threadId: threadId || undefined, studentId: studentId(), today: localToday(), context: { page: 'coach' } }),
   coachPlan: () => request('GET', `/api/coach/plan/${studentId()}`),
   quiz: (algorithmId, count) => request('POST', '/api/agent/quiz', { algorithmId: algorithmId || undefined, count, studentId: studentId() }),
+  // v13: the Algorithm Builder and the generated catalog
+  buildAlgorithm: (text, name) => request('POST', '/api/agent/build-algorithm', { request: text, name: name || undefined, studentId: studentId() }),
+  generatedList: () => request('GET', `/api/algorithms?studentId=${encodeURIComponent(studentId())}`),
+  generatedOne: (id) => request('GET', `/api/algorithms/${encodeURIComponent(id)}?studentId=${encodeURIComponent(studentId())}`),
+  generatedRun: (id, input) => request('POST', `/api/algorithms/${encodeURIComponent(id)}/run`, { input, studentId: studentId() }),
+  adminGenerated: (token) => request('GET', '/api/admin/generated', null, token ? { authorization: `Bearer ${token}` } : undefined),
+  adminReview: (token, id, action, note) => request('POST', `/api/admin/generated/${encodeURIComponent(id)}/${action}`, { note: note || '' }, token ? { authorization: `Bearer ${token}` } : undefined),
   quizAnswer: (quizId, questionId, choice) => request('POST', '/api/quiz/answer', { quizId, questionId, choice, studentId: studentId() }),
 }
 

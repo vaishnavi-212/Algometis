@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { ALGORITHMS, CATEGORIES } from '../../shared/registry.js'
+import { GeneratedSection } from '../generated/Generated.jsx'
 import { LEARNING, DIFFICULTIES } from '../../shared/learning.js'
 import { GENERATORS } from '../../shared/algorithms/index.js'
 import { runSteps } from '../visualizer/Visualizer.jsx'
@@ -284,6 +285,7 @@ export function ExplorePage() {
         </div>
       </div>
       <ExploreGrid />
+      <GeneratedSection />
     </div>
   )
 }

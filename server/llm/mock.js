@@ -90,6 +90,14 @@ function codeReviewStep(hint) {
   return call('explain_for_student', { explanation: hint.composed })
 }
 
+// v13: the Rubric Grader's fixed plan: facts → tests (or "not run") → similarity → score → explain.
+function graderStep(hint) {
+  const r = hint.results || {}
+  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${Object.keys(r).length}_${hint.verifierAttempts || 0}`, name, args }] })
+  for (const name of ['get_review_facts', 'run_tests', 'similarity_check', 'score_rubric']) if (!r[name]) return call(name)
+  return call('explain_grade', { explanation: hint.composed })
+}
+
 function faithfulnessStep(hint) {
   const r = hint.results || {}
   const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}`, name, args }] })
@@ -127,6 +135,19 @@ function coachStep(messages, hint) {
   const learn = (hint.proposal || []).find((it) => it.action === 'learn')
   if (learn && !done.has('get_prerequisites')) return call('get_prerequisites', { algorithmId: learn.algorithmId })
   return call('save_plan', { items: hint.proposal })
+}
+
+// v13: the Algorithm Builder. Offline it submits a hand-written recipe (server/builder/recipes.js)
+// through the same verification gate; with no recipe it reports an honest failure.
+function builderStep(hint) {
+  const f = hint.facts || {}
+  const done = new Set(hint.done || [])
+  const call = (name, args = {}) => ({ text: '', toolCalls: [{ id: `mock_${name}_${done.size}_${f.submissions || 0}`, name, args }] })
+  if (!done.has('check_catalog')) return call('check_catalog', { name: hint.name })
+  if (f.existing || f.stored) return call('report_result', { status: f.stored ? 'verified' : 'exists', message: hint.composed })
+  if (hint.recipe && !done.has('get_step_format')) return call('get_step_format', { view: hint.recipe.view })
+  if (hint.recipe && (f.submissions || 0) === 0) return call('submit_spec', { spec: hint.recipe })
+  return call('report_result', { status: 'failed', message: hint.composed })
 }
 
 // v11: the Coach answering the student's own questions (intent rules over the calendar tools)
@@ -214,6 +235,8 @@ function supervisorStep(hint) {
   const text = String(hint.message || '')
   const t = text.toLowerCase()
   if (!handoffs.length) {
+    // v13: a yes to the walk-through offered in the previous answer
+    if (hint.followUp === 'explain') return call('handoff_to', { agent: 'tutor', task: 'Explain step by step how the recommended algorithm works on the student’s data.' })
     if (hint.hasCode) return call('handoff_to', { agent: 'code_review', task: 'Review the attached C program against the assignment question.' })
     if (hint.algoId) return call('handoff_to', { agent: 'tutor', task: text })
     if (WANTS_QUIZ.test(t)) return call('handoff_to', { agent: 'quiz', task: 'Make a short quiz for the student.' })
@@ -225,7 +248,9 @@ function supervisorStep(hint) {
   }
   const last = handoffs.at(-1)
   if (last.agent === 'solve' && last.status === 'done' && last.algorithmId && WANTS_EXPLAIN.test(text) && !handoffs.some((h) => h.agent === 'tutor')) return call('handoff_to', { agent: 'tutor', task: `Explain step by step how ${last.name || last.algorithmId} works on this input.` })
-  return call('finish', { answer: hint.composed || 'Done.' })
+  // v13: look up the student's context before answering (RAG), then finish with the personalised answer
+  if (!hint.retrieved) return call('retrieve_context', { query: text.slice(0, 500) })
+  return call('finish', { answer: hint.composed || 'Done.', sources: hint.composedSources || [] })
 }
 
 export function createMock() {
@@ -256,6 +281,10 @@ export function createMock() {
           return supervisorStep(hint)
         case 'code_review':
           return codeReviewStep(hint)
+        case 'code_grader':
+          return graderStep(hint)
+        case 'builder':
+          return builderStep(hint)
         case 'faithfulness':
           return faithfulnessStep(hint)
         case 'quiz':

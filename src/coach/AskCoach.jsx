@@ -5,6 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { Kicker } from '../components/ui.jsx'
+import { Sources } from '../components/Sources.jsx'
 
 const PROMPTS = ['What should I do today?', 'What is my plan for this week?', 'Which reviews are pending?', 'When is my next exam?', 'Add my DSA exam on 20 Dec', 'How am I doing?']
 const WHO = { coach: 'Coach', solve: 'Solve agent', tutor: 'Tutor', quiz: 'Quiz agent', code_review: 'Code Review' }
@@ -28,9 +29,10 @@ export function AskCoach({ name, onChanged }) {
     try {
       const r = await api.askCoach(m, threadId)
       // a paused conversation (a clarifying question) continues on the same thread
-      setThreadId(r.status === 'ask' || r.status === 'clarify' ? r.threadId : null)
+      // v13: the same thread for the whole chat, so the Coach remembers the last few turns
+      setThreadId(r.threadId || threadId)
       const agents = (r.handoffs || []).map((h) => WHO[h.agent] || h.agent)
-      setMessages((xs) => [...xs, { me: false, text: r.message || 'Done.', who: agents.length ? agents.join(' → ') : 'Coach', algo: r.recommendation?.algorithmId || null }])
+      setMessages((xs) => [...xs, { me: false, text: r.message || 'Done.', who: agents.length ? agents.join(' → ') : 'Coach', algo: r.recommendation?.algorithmId || null, sources: r.sources || [] }])
       if ((r.results?.coach?.wrote || []).length) onChanged?.()
     } catch (e) {
       setMessages((xs) => [...xs, { me: false, text: `Sorry, that did not work: ${e.message}`, who: 'Coach' }])
@@ -60,6 +62,7 @@ export function AskCoach({ name, onChanged }) {
           <div key={i} className={`bubble ${m.me ? 'me' : 'agent'}`}>
             {!m.me && <span className="who">{m.who}</span>}
             {m.text}
+            {!m.me && <Sources items={m.sources} />}
             {m.algo && (
               <div style={{ marginTop: 8 }}>
                 <a className="btn sm" href={`#/visualize/${m.algo}`}>

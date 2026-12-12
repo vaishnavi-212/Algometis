@@ -1,5 +1,5 @@
 {
-  "description": "Real-world stories for the Solve agent. expect.status is the response status ('done', 'clarify', 'refused', 'answer', 'unmatched'); expect.algorithm (string or list of acceptable ids) is the CORRECT answer by the catalog's own rules, not what the offline mock happens to say.",
+  "description": "Real-world stories for the Solve agent. expect.status is the response status ('done', 'clarify', 'refused', 'answer', 'unmatched', v13: 'needs_algorithm' when the story needs an algorithm outside the 22 built-ins); expect.algorithm (string or list of acceptable ids) is the CORRECT answer by the catalog's own rules, not what the offline mock happens to say.",
   "cases": [
     {
       "id": "search-unsorted",
@@ -370,6 +370,24 @@
       "expect": {
         "status": "done",
         "algorithm": "edit_distance"
+      }
+    },
+    {
+      "id": "needs-n-queens",
+      "family": "generated",
+      "story": "How do I place 8 queens on a chess board so none of them attack each other? Use n queens backtracking.",
+      "expect": {
+        "status": "needs_algorithm",
+        "buildSuggestion": "N-Queens"
+      }
+    },
+    {
+      "id": "needs-max-flow",
+      "family": "generated",
+      "story": "What is the maximum flow of water through this pipe network using Ford-Fulkerson?",
+      "expect": {
+        "status": "needs_algorithm",
+        "buildSuggestion": "flow"
       }
     }
   ]

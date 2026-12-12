@@ -33,3 +33,38 @@ services:
         sync: false
       - key: MISTRAL_API_KEY
         sync: false
+      # v13: optional self-hosted code sandbox (empty = static grading only; never runs code on Render)
+      - key: SANDBOX_PROVIDER
+        sync: false
+      - key: SANDBOX_URL
+        sync: false
+      - key: SANDBOX_TOKEN
+        sync: false
+      - key: SANDBOX_TIMEOUT_MS
+        value: "20000"
+      - key: RATE_LIMIT_EXECUTE_MAX
+        value: "6"
+      - key: RATE_LIMIT_EXECUTE_WINDOW_MS
+        value: "600000"
+      # v13: Algorithm Builder (generated code runs in a permission-restricted child process)
+      - key: ALGORITHM_BUILDER
+        value: "on"
+      - key: BUILDER_RUN_TIMEOUT_MS
+        value: "2000"
+      - key: BUILDER_HEAP_MB
+        value: "64"
+      - key: RATE_LIMIT_BUILDER_MAX
+        value: "4"
+      - key: RATE_LIMIT_BUILDER_WINDOW_MS
+        value: "900000"
+      # v13: optional embeddings for Mentor/Coach retrieval (BM25 is used when off)
+      - key: EMBEDDINGS_PROVIDER
+        value: "off"
+      - key: EMBEDDINGS_API_KEY
+        sync: false
+      - key: EMBEDDINGS_MODEL
+        sync: false
+      - key: EMBEDDINGS_DIMS
+        value: "256"
+      - key: EMBEDDINGS_TIMEOUT_MS
+        value: "2500"

@@ -3,6 +3,8 @@ import { api } from '../api.js'
 import { RecommendationCard } from '../components/RecommendationCard.jsx'
 import { TracePanel, LiveTrace, nodeLabel } from '../components/TracePanel.jsx'
 import { eventToTrace, fromSupervisor } from '../agentEvents.js'
+import { BuildOffer } from '../generated/Generated.jsx'
+import { Sources } from '../components/Sources.jsx'
 import { Kicker, Icon } from '../components/ui.jsx'
 
 export const EXAMPLES = [
@@ -36,15 +38,17 @@ export function SolvePage({ store, setStore, health }) {
     const m = (msg ?? text).trim()
     if (!m || busy) return
     setText('')
-    const tid = awaiting ? threadId : null
-    setStore((s) => ({ ...s, threadId: tid, messages: [...(awaiting ? s.messages : []), { role: 'me', text: m }], result: awaiting ? s.result : null }))
+    // v13: a reply to the agent's follow-up question continues the same conversation (and thread)
+    const continuing = awaiting || !!messages.at(-1)?.offer
+    const tid = continuing ? threadId : null
+    setStore((s) => ({ ...s, threadId: tid, messages: [...(continuing ? s.messages : []), { role: 'me', text: m }], result: awaiting ? s.result : null }))
     setBusy(true)
     setLive({ items: [], current: null })
     const show = (r) => {
       if (r.status === 'clarify') {
         setStore((s) => ({ ...s, threadId: r.threadId || s.threadId, awaiting: true, messages: [...s.messages, { role: 'agent', text: r.message, q: true }], partialTrace: r.trace }))
       } else {
-        setStore((s) => ({ ...s, threadId: r.threadId || s.threadId, awaiting: false, messages: [...s.messages, { role: 'agent', text: r.message.replace(/\*\*/g, '') }], result: r }))
+        setStore((s) => ({ ...s, threadId: r.threadId || s.threadId, awaiting: false, messages: [...s.messages, { role: 'agent', text: (r.personal || r.message).replace(/\*\*/g, ''), sources: r.sources || [], offer: /\?\s*$/.test(r.personal || r.message) }], result: r }))
       }
     }
     try {
@@ -59,7 +63,7 @@ export function SolvePage({ store, setStore, health }) {
       }).catch(async (e) => {
         if (started || (e.status && e.status < 500 && e.status !== 404)) throw e
         // the stream is unavailable (old server, proxy without streaming): the classic Solve endpoint
-        return { classic: await api.solve(tid || newThread(), m) }
+        return { classic: await api.solve(awaiting ? tid : newThread(), m) }
       })
       show(final.classic || fromSupervisor(final))
     } catch (e) {
@@ -106,6 +110,7 @@ export function SolvePage({ store, setStore, health }) {
             <div key={i} className={`bubble ${m.role === 'me' ? 'me' : 'agent'} ${m.q ? 'q' : ''}`}>
               <span className="who">{m.role === 'me' ? 'You' : m.q ? 'Agent needs one detail' : 'Agent'}</span>
               {m.text}
+              <Sources items={m.sources} />
             </div>
           ))}
           {busy && (
@@ -142,10 +147,12 @@ export function SolvePage({ store, setStore, health }) {
           </div>
         )}
         {result?.status === 'done' && <RecommendationCard rec={result.recommendation} trace={result.trace} path={result.path} />}
+        {result?.status === 'done' && result.buildSuggestion && <BuildOffer suggestion={result.buildSuggestion} request={[...messages].reverse().find((x) => x.role === 'me')?.text || ''} />}
         {result && result.status !== 'done' && (
           <div className="card">
             <div className="card-b stack" style={{ paddingTop: 16 }}>
               <div>{result.message}</div>
+              {result.buildSuggestion && <BuildOffer suggestion={result.buildSuggestion} request={[...messages].reverse().find((x) => x.role === 'me')?.text || ''} />}
               {result.suggestAlgorithm && (
                 <a className="btn sm" href={`#/visualize/${result.suggestAlgorithm}`} style={{ alignSelf: 'flex-start' }}>
                   Open the visualizer
