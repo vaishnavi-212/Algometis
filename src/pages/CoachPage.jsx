@@ -24,7 +24,7 @@ const when = (today, day) => {
 }
 const shortDay = (day) => longDay(day).replace(/^(\w{3})\w*, (\d+) (\w{3})\w*$/, '$1 $2 $3')
 
-export function CoachPage({ calendarFirst = false }) {
+export function CoachPage() {
   const [goal, setGoal] = useState('')
   const [data, setData] = useState(null) // { name, plan, progress, calendar }
   const [focusDate, setFocusDate] = useState(null)
@@ -124,13 +124,15 @@ export function CoachPage({ calendarFirst = false }) {
       <div className="page-head">
         <div className="page-head-main">
           <span className="eyebrow">Coach agent</span>
-          <h1>{calendarFirst ? 'Study calendar' : name ? `${name}’s learning plan` : 'Your learning plan'}</h1>
+          <h1>{name ? `${name}’s learning plan` : 'Your learning plan'}</h1>
           <p className="page-sub">The Coach reads what you studied and how your quizzes went, checks prerequisites, and plans your next topics with spaced reviews. It revises the plan as your results change, and fits it around your exams and study days.</p>
-          {!calendarFirst && <a className="btn sm" href="#/calendar">Open calendar</a>}
+          <div className="row">
+            <button className="btn sm" onClick={() => document.querySelector('.ask-coach textarea')?.focus()}>Ask your Coach</button>
+            <button className="btn sm" onClick={() => document.querySelector('.cal-card')?.scrollIntoView({ block: 'center' })} disabled={!cal}>View calendar</button>
+          </div>
         </div>
       </div>
       {error && <div className="banner warn" role="alert">{error}</div>}
-      {calendarFirst && calendar}
 
       {cal && (
         <div className="card coach-today">
@@ -177,6 +179,35 @@ export function CoachPage({ calendarFirst = false }) {
           </div>
         </div>
       )}
+
+      <div className="coach-grid coach-bottom">
+        <AskCoach name={name} onChanged={(day, reveal) => {
+          if (!day) return load()
+          const target = day.slice(0, 7)
+          setMonth(target)
+          setFocusDate({ day })
+          if (reveal) document.querySelector('.cal-card')?.scrollIntoView({ block: 'center' })
+          return load(target)
+        }} />
+        {cal && (
+          <ProfileCard
+            name={name}
+            prefs={cal.prefs}
+            progress={data.progress}
+            busy={saving}
+            onSave={async (prefs) => {
+              const ok = await act(() => api.savePrefs(prefs), 'Profile saved. Press “Revise my plan” to update your plan.')
+              if (ok) {
+                setPreferredCodeLang(prefs.language)
+                await load()
+              }
+              return !!ok
+            }}
+          />
+        )}
+      </div>
+
+      {calendar}
 
       <div className="card pad stack">
         <label className="kicker" htmlFor="coach-goal">
@@ -341,35 +372,6 @@ export function CoachPage({ calendarFirst = false }) {
             </div>
           )}
         </div>
-      </div>
-
-      {!calendarFirst && calendar}
-
-      <div className="coach-grid coach-bottom">
-        <AskCoach name={name} onChanged={(day, reveal) => {
-          if (!day) return load()
-          const target = day.slice(0, 7)
-          setMonth(target)
-          setFocusDate({ day })
-          if (reveal) document.querySelector('.cal-card')?.scrollIntoView({ block: 'center' })
-          return load(target)
-        }} />
-        {cal && (
-          <ProfileCard
-            name={name}
-            prefs={cal.prefs}
-            progress={data.progress}
-            busy={saving}
-            onSave={async (prefs) => {
-              const ok = await act(() => api.savePrefs(prefs), 'Profile saved. Press “Revise my plan” to update your plan.')
-              if (ok) {
-                setPreferredCodeLang(prefs.language)
-                await load()
-              }
-              return !!ok
-            }}
-          />
-        )}
       </div>
 
       {run?.trace && (

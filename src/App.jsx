@@ -76,8 +76,7 @@ export function App() {
   // v10: the Coach agent (v11: calendar, important dates, reviews, profile and Ask your Coach)
   // v13: admin review of AI-generated algorithms (no navigation link; the API checks ADMIN_TOKEN)
   else if (page === 'admin' && params[0] === 'algorithms') content = <AdminAlgorithmsPage />
-  else if (page === 'calendar') content = <CoachPage calendarFirst />
-  else if (page === 'coach' || page === 'plan') {
+  else if (page === 'coach' || page === 'plan' || page === 'calendar') {
     nav = 'coach'
     content = <CoachPage />
   } else {
