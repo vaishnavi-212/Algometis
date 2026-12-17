@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { api, API_BASE } from './api.js'
+import { api, API_BASE, testingProfile, switchTestProfile } from './api.js'
 import { initialLook, applyLook } from './theme.js'
 import { Navbar, Footer } from './components/Navbar.jsx'
 import { HomePage, ExplorePage } from './pages/HomePage.jsx'
@@ -30,6 +30,12 @@ function useHashRoute() {
 export function App() {
   const route = useHashRoute()
   const [look, setLook] = useState(initialLook)
+  const [invalidStudent, setInvalidStudent] = useState(false)
+  useEffect(() => {
+    const showRecovery = () => setInvalidStudent(true)
+    window.addEventListener('algometis:invalid-student', showRecovery)
+    return () => window.removeEventListener('algometis:invalid-student', showRecovery)
+  }, [])
   const [health, setHealth] = useState(null)
   // Free hosting puts the API to sleep when idle; say so while the first request wakes it up.
   const [waking, setWaking] = useState(false)
@@ -70,6 +76,7 @@ export function App() {
   // v10: the Coach agent (v11: calendar, important dates, reviews, profile and Ask your Coach)
   // v13: admin review of AI-generated algorithms (no navigation link; the API checks ADMIN_TOKEN)
   else if (page === 'admin' && params[0] === 'algorithms') content = <AdminAlgorithmsPage />
+  else if (page === 'calendar') content = <CoachPage calendarFirst />
   else if (page === 'coach' || page === 'plan') {
     nav = 'coach'
     content = <CoachPage />
@@ -82,6 +89,15 @@ export function App() {
     <>
       <Navbar page={nav} look={look} onLook={setLook} health={health} />
       <main>
+        {invalidStudent && <div className="banner warn" role="alert">
+          This server cannot verify your saved student ID. To access your previous progress, use the original server and signing key.
+          You can test with a separate profile in this tab. Switching reloads the page and clears unsaved edits.
+          <button className="btn sm" onClick={() => switchTestProfile(true)}>Start test profile</button>
+        </div>}
+        {testingProfile() && <div className="banner info" role="status">
+          Test profile active. Progress is separate and access ends when you close this tab.
+          <button className="btn sm" onClick={() => switchTestProfile(false)}>Return to saved profile</button>
+        </div>}
         {waking && (
           <div className="banner info" role="status" style={{ margin: 'var(--s3) auto', maxWidth: 1100 }}>
             Starting the server… free hosting sleeps when idle, so the first load can take up to a minute.

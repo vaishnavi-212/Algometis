@@ -11,6 +11,7 @@ const LINKS = [
   ['explore', 'Visualizers', '#/explore'],
   ['practice', 'Practice', '#/practice'],
   ['coach', 'Coach', '#/coach'], // v10
+  ['calendar', 'Calendar', '#/calendar'],
 ]
 function Search() {
   const [q, setQ] = useState('')

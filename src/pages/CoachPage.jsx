@@ -24,7 +24,7 @@ const when = (today, day) => {
 }
 const shortDay = (day) => longDay(day).replace(/^(\w{3})\w*, (\d+) (\w{3})\w*$/, '$1 $2 $3')
 
-export function CoachPage() {
+export function CoachPage({ calendarFirst = false }) {
   const [goal, setGoal] = useState('')
   const [data, setData] = useState(null) // { name, plan, progress, calendar }
   const [month, setMonth] = useState(null)
@@ -39,6 +39,7 @@ export function CoachPage() {
       api
         .calendar(m || undefined)
         .then((r) => {
+          setError('')
           setData(r)
           return r
         })
@@ -99,15 +100,35 @@ export function CoachPage() {
   const todaySessions = cal?.pending.sessionsToday || []
   const next = cal?.nextEvent
 
+  const calendar = cal ? (
+      <CalendarCard
+        cal={cal}
+        month={month}
+        busy={saving}
+        icsUrl={api.icsUrl()}
+        onMonth={(m) => {
+          setMonth(m)
+          load(m)
+        }}
+        onSession={(id, done) => act(() => api.sessionDone(id, done), done ? 'Nice! Session done.' : null)}
+        onReview={(algo, action) => act(() => api.reviewAction(algo, action), action === 'done' ? `${nameOf(algo)} reviewed.` : `${nameOf(algo)} moved to tomorrow.`)}
+        onSaveEvent={(ev, id) => act(() => api.saveEvent(ev, id), id ? 'Important date updated.' : `Added “${ev.title}” to your calendar.`)}
+        onRemoveEvent={(id) => act(() => api.removeEvent(id), 'Important date removed.')}
+      />
+  ) : error ? null : <p role="status">Loading your calendar…</p>
+
   return (
     <div className="stack">
       <div className="page-head">
         <div className="page-head-main">
           <span className="eyebrow">Coach agent</span>
-          <h1>{name ? `${name}’s learning plan` : 'Your learning plan'}</h1>
+          <h1>{calendarFirst ? 'Study calendar' : name ? `${name}’s learning plan` : 'Your learning plan'}</h1>
           <p className="page-sub">The Coach reads what you studied and how your quizzes went, checks prerequisites, and plans your next topics with spaced reviews. It revises the plan as your results change, and fits it around your exams and study days.</p>
+          {!calendarFirst && <a className="btn sm" href="#/calendar">Open calendar</a>}
         </div>
       </div>
+      {error && <div className="banner warn" role="alert">{error}</div>}
+      {calendarFirst && calendar}
 
       {cal && (
         <div className="card coach-today">
@@ -181,7 +202,7 @@ export function CoachPage() {
           ))}
         </div>
       </div>
-      {error && <div className="banner warn">{error}</div>}
+
       {notice && (
         <div className="banner ok" role="status">
           {notice}
@@ -320,20 +341,7 @@ export function CoachPage() {
         </div>
       </div>
 
-      <CalendarCard
-        cal={cal}
-        month={month}
-        busy={saving}
-        icsUrl={api.icsUrl()}
-        onMonth={(m) => {
-          setMonth(m)
-          load(m)
-        }}
-        onSession={(id, done) => act(() => api.sessionDone(id, done), done ? 'Nice! Session done.' : null)}
-        onReview={(algo, action) => act(() => api.reviewAction(algo, action), action === 'done' ? `${nameOf(algo)} reviewed.` : `${nameOf(algo)} moved to tomorrow.`)}
-        onSaveEvent={(ev, id) => act(() => api.saveEvent(ev, id), id ? 'Important date updated.' : `Added “${ev.title}” to your calendar.`)}
-        onRemoveEvent={(id) => act(() => api.removeEvent(id), 'Important date removed.')}
-      />
+      {!calendarFirst && calendar}
 
       <div className="coach-grid coach-bottom">
         <AskCoach name={name} onChanged={() => load()} />
