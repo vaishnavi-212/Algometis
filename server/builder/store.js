@@ -17,15 +17,22 @@ export function createGeneratedStore({ collection, salt = '', now = () => Date.n
   let cache = null // id -> record (all statuses), loaded once and kept in step with writes
   const load = async () => {
     if (cache) return cache
-    const list = collection ? await collection.list(500).catch(() => []) : []
-    cache = new Map(list.filter((r) => r && r.id).map((r) => [r.id, r]))
+    const list = collection ? await collection.list(500) : []
+    cache ??= new Map(list.filter((r) => r && r.id).map((r) => [r.id, r]))
     return cache
   }
   const save = async (rec) => {
     rec.savedAt = now()
-    ;(await load()).set(rec.id, rec)
     if (collection) await collection.put(rec.id, rec)
+    ;(await load()).set(rec.id, rec)
     return rec
+  }
+  // Serialize the duplicate check and write, including across asynchronous storage calls.
+  let writes = Promise.resolve()
+  const enqueue = (operation) => {
+    const result = writes.then(operation)
+    writes = result.catch(() => {})
+    return result
   }
   const names = (rec) => [rec.canonical, ...(rec.aliasCanonicals || [])]
   const visibleTo = (rec, who) => rec.status === 'approved' || (rec.status === 'pending' && who && rec.createdBy === who)
@@ -62,32 +69,35 @@ export function createGeneratedStore({ collection, salt = '', now = () => Date.n
       return [...(await load()).values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
     },
     /** Store a spec that passed the verification gate, as pending. */
-    async addVerified({ spec, verification, sample, studentId, request }) {
-      const dup = await this.findByName(spec.name)
-      if (dup) return { record: dup, duplicate: true }
-      let id = spec.id
-      if ((await load()).has(id)) id = `${spec.id}_${crypto.randomBytes(2).toString('hex')}`
-      const rec = {
-        id,
-        canonical: canonicalName(spec.name),
-        aliasCanonicals: (spec.aliases || []).map(canonicalName).filter(Boolean).slice(0, 8),
-        status: 'pending',
-        spec: { ...spec, id },
-        verification,
-        sample,
-        createdBy: studentHash(studentId, salt),
-        request: String(request || '').slice(0, 300),
-        createdAt: now(),
-      }
-      return { record: await save(rec), duplicate: false }
+    addVerified({ spec, verification, sample, studentId, request }) {
+      return enqueue(async () => {
+        for (const name of [spec.name, ...(spec.aliases || [])]) {
+          const dup = await this.findByName(name)
+          if (dup) return { record: dup, duplicate: true }
+        }
+        let id = spec.id
+        if ((await load()).has(id)) id = `${spec.id}_${crypto.randomBytes(2).toString('hex')}`
+        const rec = {
+          id,
+          canonical: canonicalName(spec.name),
+          aliasCanonicals: (spec.aliases || []).map(canonicalName).filter(Boolean).slice(0, 8),
+          status: 'pending',
+          spec: { ...spec, id },
+          verification,
+          sample,
+          createdBy: studentHash(studentId, salt),
+          request: String(request || '').slice(0, 300),
+          createdAt: now(),
+        }
+        return { record: await save(rec), duplicate: false }
+      })
     },
     async setStatus(id, status, note = '') {
-      const rec = (await load()).get(id)
-      if (!rec) return null
-      rec.status = status
-      rec.reviewNote = String(note || '').slice(0, 300)
-      rec.reviewedAt = now()
-      return save(rec)
+      return enqueue(async () => {
+        const rec = (await load()).get(id)
+        if (!rec) return null
+        return save({ ...rec, status, reviewNote: String(note || '').slice(0, 300), reviewedAt: now() })
+      })
     },
   }
 }

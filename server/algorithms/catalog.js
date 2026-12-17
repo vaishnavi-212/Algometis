@@ -15,6 +15,7 @@ import { LEARNING } from '../../shared/learning.js'
 import { runAlgorithm as runBuiltin, summarizeRun as summarizeBuiltin } from '../../shared/evidence.js'
 import { jsonSafe } from '../../shared/util.js'
 import { parseSource } from '../../shared/util.js'
+import { validateProgram } from '../../sandbox/restricted.mjs'
 import { checkSchema } from '../builder/spec.js'
 import { identifyNeed } from '../builder/needs.js'
 
@@ -116,6 +117,8 @@ export async function runAlgorithm(id, input, { studentId, count = false } = {})
   // the stored sample answers the example instantly; anything else runs in the sandbox
   if (rec.sample && JSON.stringify(input) === JSON.stringify(rec.spec.example)) return { ok: true, algoId: id, steps: rec.sample.steps, result: rec.sample.result, generated: true }
   if (!sandbox) return { ok: false, errors: ['The sandbox for generated algorithms is not available.'] }
+  const validation = validateProgram(rec.spec.source, { required: ['run', 'oracle', 'gen'], arity: { run: 2, oracle: 1, gen: 2 } })
+  if (!validation.ok) return { ok: false, errors: ['Stored generator failed source validation.'] }
   const r = await sandbox.exec(rec.spec.source, [{ fn: 'run', args: [input], steps: true }], { timeoutMs: runTimeoutMs })
   const x = r.ok && r.results[0]
   if (!x?.ok) return { ok: false, algoId: id, errors: [`The generated algorithm failed on this input: ${r.ok ? x?.error : r.error}`] }

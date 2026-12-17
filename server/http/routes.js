@@ -383,11 +383,13 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
     },
     // admin review (human in the loop): pending algorithms become visible to everyone only once approved
     'GET /api/admin/generated': async ({ req }) => {
+      if (!admin.configured) throw new HttpError(403, 'Set ADMIN_TOKEN to enable algorithm review.')
       admin.require(req, 'the generated-algorithm review')
       const all = generated ? await generated.all() : []
       return jsonSafe({ algorithms: all.map((r) => ({ id: r.id, name: r.spec.name, category: r.spec.category, status: r.status, createdAt: r.createdAt, reviewedAt: r.reviewedAt || null, reviewNote: r.reviewNote || '', request: r.request, complexity: r.spec.complexity, view: r.spec.view, description: r.spec.description, checks: (r.verification?.checks || []).map((c) => ({ name: c.name, ok: c.ok, detail: c.detail })), source: r.spec.source })) })
     },
     'POST /api/admin/generated/:id/approve': async ({ req, params, body }) => {
+      if (!admin.configured) throw new HttpError(403, 'Set ADMIN_TOKEN to enable algorithm review.')
       admin.require(req, 'the generated-algorithm review')
       const id = V.validateAlgorithmId(params.id)
       const { note } = V.validateReview(body)
@@ -397,6 +399,7 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
       return { id, status: rec.status }
     },
     'POST /api/admin/generated/:id/reject': async ({ req, params, body }) => {
+      if (!admin.configured) throw new HttpError(403, 'Set ADMIN_TOKEN to enable algorithm review.')
       admin.require(req, 'the generated-algorithm review')
       const id = V.validateAlgorithmId(params.id)
       const { note } = V.validateReview(body)

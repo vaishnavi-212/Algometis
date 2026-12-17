@@ -93,7 +93,7 @@ export async function runBuilderAgent({ request, name }, { llm, generated, sandb
       if (builtin) return (facts.existing = { builtin: true, id: builtin, name: ALGORITHMS[builtin].name, url: `#/visualize/${builtin}` })
       const rec = generated ? await generated.findByName(n) : null
       if (rec) {
-        const visible = rec.status === 'approved' || rec.createdBy === generated.studentKey(studentId)
+        const visible = !!(await generated.getVisible(rec.id, studentId))
         facts.existing = { builtin: false, id: rec.id, name: rec.spec.name, status: rec.status, visible, url: visible ? `#/visualize/${rec.id}` : null }
         return { found: true, ...facts.existing, note: visible ? 'Already generated.' : 'Another student already triggered this algorithm; it is waiting for an admin review.' }
       }
@@ -120,6 +120,11 @@ export async function runBuilderAgent({ request, name }, { llm, generated, sandb
       }
       if (!generated) return { error: 'No storage for generated algorithms in this deployment.' }
       const { record, duplicate } = await generated.addVerified({ spec, verification: { checks: v.checks, measurements: v.measurements }, sample: v.sample, studentId, request })
+      if (duplicate) {
+        const visible = !!(await generated.getVisible(record.id, studentId))
+        facts.existing = { name: record.spec.name, visible, url: visible ? `#/visualize/${record.id}` : null }
+        return { accepted: false, found: true, ...facts.existing }
+      }
       facts.stored = { id: record.id, name: record.spec.name, status: record.status, duplicate, url: `#/visualize/${record.id}` }
       if (record.status === 'approved') await refreshCatalog()
       return { accepted: true, ...facts.stored, checks: v.checks.map((c) => `${c.name}: ${c.detail}`) }

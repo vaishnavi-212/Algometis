@@ -152,3 +152,15 @@ test('only sandbox/host.mjs may start processes', () => {
   for (const d of ['server', 'shared', 'src', 'sandbox']) walk(path.join(root, d))
   assert.deepEqual(hits, ['sandbox/host.mjs'])
 })
+
+test('sustained excessive timing growth rejects plausible step counts', async () => {
+  const measured = { available: sandbox.available, async exec(source, calls, opts) {
+    const output = await sandbox.exec(source, calls, opts)
+    if (calls.length === 4 && calls.every(c => c.fn === 'run')) {
+      output.results.forEach((r, i) => { r.ms = [1, 1, 800, 1500][i] })
+    }
+    return output
+  } }
+  const result = await verifySpec(recipe('union_find'), { sandbox: measured })
+  assert.match(result.problems.join(' '), /elapsed time grew faster/)
+})

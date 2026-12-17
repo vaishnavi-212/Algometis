@@ -3,6 +3,7 @@
 // generated code ever runs in the browser and the page CSP stays as strict as before.
 
 import React, { useEffect, useMemo, useState } from 'react'
+import { TracePanel } from '../components/TracePanel.jsx'
 import { api } from '../api.js'
 import { useStepPlayback } from '../visualizer/useStepPlayback.js'
 import { Stage } from '../visualizer/Visualizer.jsx'
@@ -234,24 +235,26 @@ export function GeneratedVisualizePage({ algoId }) {
   )
 }
 
-/**
- * Offer to build an algorithm that is not in the catalog (Mentor and Code Review replies carry a
- * buildSuggestion). Shows the Builder's verdict honestly, with the closest verified algorithm on failure.
- */
+// A suggestion belongs to one response. Reopening a tab or StrictMode remounts reuse its build.
+const builds = new WeakMap()
 export function BuildOffer({ suggestion, request }) {
-  const [state, setState] = useState(null)
-  const [busy, setBusy] = useState(false)
-  if (!suggestion) return null
-  const go = async () => {
-    setBusy(true)
-    try {
-      setState(await api.buildAlgorithm(request, suggestion.name))
-    } catch (e) {
-      setState({ status: 'error', message: e.status === 429 ? 'The Algorithm Builder is busy for you right now (it has a strict rate limit). Try again in a few minutes.' : e.message })
-    } finally {
-      setBusy(false)
+  const [completed, setCompleted] = useState(null)
+  const state = completed?.suggestion === suggestion ? completed.result : null
+  const eligible = suggestion?.canBuild && !suggestion.pending && !suggestion.algorithm
+  useEffect(() => {
+    if (!eligible) return
+    if (!builds.has(suggestion)) {
+      const task = api.buildAlgorithm(request.slice(0, 2000), suggestion.name)
+        .catch(e => ({ status: 'error', message: e.status === 429 ? 'Builder limit reached. Try again later.' : e.message }))
+      builds.set(suggestion, task)
     }
-  }
+    let active = true
+    builds.get(suggestion).then(result => {
+      if (active) setCompleted({ suggestion, result })
+    })
+    return () => { active = false }
+  }, [eligible, suggestion, request])
+  if (!suggestion) return null
   const algo = state?.algorithm || suggestion.algorithm || (state?.existing?.url ? state.existing : null)
   return (
     <div className="card pad stack-sm" style={{ marginTop: 'var(--s3)' }}>
@@ -263,17 +266,14 @@ export function BuildOffer({ suggestion, request }) {
         <a className="btn sm" href={algo.url || `#/visualize/${algo.id}`}>
           Open {algo.name} <Icon name="arrow" size={12} />
         </a>
-      ) : state ? null : suggestion.canBuild ? (
-        <div className="row">
-          <button className="btn primary sm" disabled={busy} onClick={go}>
-            <Icon name="spark" /> {busy ? 'Building and verifying…' : 'Build it with the Algorithm Builder'}
-          </button>
-          <span className="tiny muted">It is checked against an independent brute-force method before you see it.</span>
-        </div>
+      ) : state ? null : eligible ? (
+        <span role="status" className="small muted">Building and verifying…</span>
       ) : (
         <span className="tiny muted">{suggestion.pending ? 'Someone already asked for it; it is waiting for a teacher’s review.' : 'Building new algorithms is turned off on this server.'}</span>
       )}
       {state && <div className={`banner small ${state.status === 'verified' || state.status === 'exists' ? 'ok' : 'warn'}`}>{state.message}</div>}
+      {algo && <span className="tiny muted">{algo.generated?.label || algo.label}</span>}
+      {state?.trace?.length > 0 && <TracePanel trace={state.trace} />}
       {state?.closest && (
         <a className="btn sm" href={state.closest.url}>
           Open {state.closest.name} instead <Icon name="arrow" size={12} />
@@ -341,7 +341,7 @@ export function AdminAlgorithmsPage() {
         <button className="btn sm" type="submit">
           Load
         </button>
-        <span className="tiny muted">Not needed on localhost when ADMIN_TOKEN is unset.</span>
+        <span className="tiny muted">Set ADMIN_TOKEN on the API server to enable review.</span>
       </form>
       {error && <div className="banner warn small">{error}</div>}
       {list && !list.length && <div className="card pad muted">No AI-generated algorithms yet.</div>}

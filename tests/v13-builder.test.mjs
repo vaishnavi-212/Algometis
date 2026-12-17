@@ -131,7 +131,8 @@ test('the report verifier rejects claims the tools did not establish', () => {
 })
 
 test('routes: build, list, fetch, run, and admin approval', async () => {
-  const app = await startApp({})
+  const app = await startApp({ env: { ADMIN_TOKEN: 'review-test' } })
+  const headers = { authorization: 'Bearer review-test' }
   try {
     const sid = 'route_student'
     let r = await postJson(app.base, '/api/agent/build-algorithm', { request: 'union find for friend groups', studentId: sid })
@@ -164,11 +165,10 @@ test('routes: build, list, fetch, run, and admin approval', async () => {
     r = await postJson(app.base, '/api/algorithms/need', { text: 'use Ford-Fulkerson to get maximum flow' })
     assert.ok((await r.json()).need)
 
-    // admin review: local clients are admins when ADMIN_TOKEN is unset
-    const list = await (await fetch(`${app.base}/api/admin/generated`)).json()
+    const list = await (await fetch(`${app.base}/api/admin/generated`, { headers })).json()
     assert.equal(list.algorithms[0].status, 'pending')
     assert.ok(list.algorithms[0].source.includes('function run'))
-    r = await postJson(app.base, `/api/admin/generated/${id}/approve`, { note: 'checked' })
+    r = await postJson(app.base, `/api/admin/generated/${id}/approve`, { note: 'checked' }, headers)
     assert.equal((await r.json()).status, 'approved')
     const everyone = await (await fetch(`${app.base}/api/algorithms`)).json()
     assert.ok(everyone.algorithms.some((a) => a.id === id && a.generated.reviewed))
@@ -244,4 +244,22 @@ test('Tutor, Quiz, Coach and Solve use approved generated algorithms through the
   const solve = (await run('solve', { message: 'How do I place 8 queens on a chess board with n queens backtracking?', threadId: 'th1', studentId: 'stu_x' }, { llm: mockLLM(), store })).result
   if (solve.status !== 'done' && solve.status !== 'clarify') assert.equal(solve.buildSuggestion?.algorithm?.id, id)
   configureCatalog({})
+})
+
+test('concurrent submissions deduplicate and a failed approval stays private', async () => {
+  const collection = createMemoryCollection()
+  const store = createGeneratedStore({ collection })
+  const add = studentId => store.addVerified({ spec: RECIPES[0].spec, studentId })
+  const [a, b] = await Promise.all([add('owner'), add('other')])
+  assert.equal(b.duplicate, true)
+  assert.equal((await store.all()).length, 1)
+  collection.put = async () => { throw new Error('write failed') }
+  await assert.rejects(store.setStatus(a.record.id, 'approved'), /write failed/)
+  assert.equal(await store.getVisible(a.record.id, 'other'), null)
+})
+
+test('admin approval fails closed even on localhost without a token', async t => {
+  const app = await startApp({ env: { ADMIN_TOKEN: '' } })
+  t.after(app.close)
+  assert.equal((await postJson(app.base, '/api/admin/generated/kmp_search/approve', {})).status, 403)
 })
