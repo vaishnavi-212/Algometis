@@ -59,7 +59,7 @@ export function studentDocs(profile, { today = utcToday() } = {}) {
   const persona = personaOf(p)
   const docs = []
   const add = (id, kind, title, text, extra = {}) => text && docs.push({ id, kind, title, text, ...extra })
-  add('profile:about', 'profile', 'About you', [persona.name ? `Name: ${persona.name}.` : '', persona.level ? `Level: ${persona.level}.` : '', persona.language ? `Preferred code language: ${persona.language}.` : '', persona.focus.length ? `Focus areas: ${persona.focus.join(', ')}.` : ''].filter(Boolean).join(' '))
+  add('profile:about', 'profile', 'About you', [persona.name ? `Name: ${persona.name}.` : '', persona.level ? `Level: ${persona.level}.` : '', persona.language ? `Preferred code language: ${persona.language}.` : '', persona.focus.length ? `Focus areas: ${persona.focus.join(', ')}.` : ''].filter(Boolean).join(' '), { studentText: true })
   if (persona.goal) add('profile:goal', 'profile', 'Your goal', `Goal: ${persona.goal}`, { studentText: true })
   for (const e of (p.events || []).map(normalizeEvent).filter(Boolean)) {
     const d = daysBetween(today, e.date)
@@ -81,5 +81,5 @@ export function studentDocs(profile, { today = utcToday() } = {}) {
 
 /** The current conversation's recent turns as documents. */
 export function conversationDocs(turns = []) {
-  return turns.slice(-6).map((t, i) => ({ id: `conversation:turn:${i}`, kind: 'conversation', title: t.role === 'student' ? 'You said' : 'I said', text: clip(t.text, 600), studentText: t.role === 'student' }))
+  return turns.slice(-6).map((t, i) => ({ id: `conversation:turn:${i}`, kind: 'conversation', title: t.role === 'student' ? 'You said' : 'I said', text: clip(t.text, 600), studentText: true }))
 }

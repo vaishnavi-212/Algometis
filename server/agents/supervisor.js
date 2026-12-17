@@ -260,7 +260,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
       method: r.method,
       ...(r.note ? { note: r.note } : {}),
       // the student's own words stay delimited data inside the tool result
-      items: r.items.map((x) => ({ id: x.id, kind: x.kind, title: x.title, text: x.studentText ? delimit('student_data', x.text) : x.text })),
+      items: r.items.map((x) => ({ id: x.id, kind: x.kind, title: x.studentText ? delimit('student_data', x.title) : x.title, text: x.studentText ? delimit('student_data', x.text) : x.text })),
     }
   }
   /** The offline answer (and the fallback): composed from the results, then personalised from retrieved items. */
