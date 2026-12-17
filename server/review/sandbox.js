@@ -62,15 +62,14 @@ export function createSandbox({ provider, url, token, timeoutMs = 20000, fetchIm
 
   async function execute({ language, source, stdin = '', flags = null, timeLimitMs = 5000 }) {
     if (!PISTON[language]) return { status: 'error', stdout: '', stderr: `language ${language} is not supported by the sandbox adapter`, timeMs: null, memoryKb: null }
-    const t0 = performance.now()
     try {
       if (kind === 'piston') {
         const r = await post('/api/v2/execute', { language: PISTON[language], version: '*', files: [{ name: FILES[language], content: source }], stdin, run_timeout: timeLimitMs, compile_timeout: 10000, run_memory_limit: 256 * 1024 * 1024 })
-        const wall = performance.now() - t0
         if (r.compile && r.compile.code) return { status: 'compile_error', stdout: '', stderr: String(r.compile.stderr || r.compile.output || '').slice(0, 2000), timeMs: null, memoryKb: null }
-        const run = r.run || {}
-        const status = run.signal === 'SIGKILL' ? 'timeout' : run.code ? 'runtime_error' : 'ok'
-        return { status, stdout: String(run.stdout || ''), stderr: String(run.stderr || '').slice(0, 2000), timeMs: Number.isFinite(run.cpu_time) ? run.cpu_time : Math.round(wall), memoryKb: Number.isFinite(run.memory) ? Math.round(run.memory / 1024) : null, timeSource: Number.isFinite(run.cpu_time) ? 'sandbox' : 'round-trip' }
+        const run = r.run
+        if (!run || (!Number.isInteger(run.code) && !run.signal)) throw new Error('Missing sandbox run result')
+        const status = run.signal === 'SIGKILL' ? 'timeout' : run.signal || run.code ? 'runtime_error' : 'ok'
+        return { status, stdout: String(run.stdout || ''), stderr: String(run.stderr || '').slice(0, 2000), timeMs: Number.isFinite(run.cpu_time) ? run.cpu_time : null, memoryKb: Number.isFinite(run.memory) ? Math.round(run.memory / 1024) : null, timeSource: Number.isFinite(run.cpu_time) ? 'sandbox' : null }
       }
       const r = await post('/submissions?base64_encoded=false&wait=true', { source_code: source, language_id: JUDGE0[language], stdin, cpu_time_limit: timeLimitMs / 1000, memory_limit: 256000, ...(flags ? { compiler_options: flags } : {}) })
       const id = r.status?.id

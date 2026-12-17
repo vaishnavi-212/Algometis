@@ -253,3 +253,37 @@ test('every storage backend offers named collections', async () => {
     fs.rmSync(dataDir, { recursive: true, force: true })
   }
 })
+
+test('scorecard publishes the nine headings and labels skipped execution separately', () => {
+  const { criteria } = rubricFor('cpp')
+  assert.deepEqual(criteria.map(c => c.name), [
+    'Functional Correctness', 'Complexity & Runtime', 'Memory & Safety',
+    'Quality & Fidelity', 'Numerical Precision', 'API & Object Lifetimes',
+    'Sandbox & Optimization', 'Originality & Integrity', 'Partial Credit & Feedback',
+  ])
+  for (const c of criteria) {
+    assert.ok(c.how.length > 15)
+    assert.ok(!c.methods.includes('executed'))
+    for (const k of c.checks.filter(k => k.status === 'not_run')) assert.equal(k.label, 'not run (no sandbox configured)')
+  }
+  assert.equal(criteria.at(-1).score, null)
+})
+
+test('failed builds, outages and empty budgets cannot earn execution scores', async () => {
+  for (const status of ['compile_error', 'error', 'expired']) {
+    const sandbox = { execute: async () => ({ status, stderr: '' }) }
+    const result = await runTests({ sandbox, language: 'c', source: 'x', algorithmId: 'merge_sort', deadlineMs: status === 'expired' ? 0 : 5000 })
+    assert.equal(result.ran, false)
+    assert.equal(result.counterexample, null)
+    const rubric = rubricFor('c', result)
+    assert.doesNotMatch(rubric.basis, /no sandbox/)
+    assert.ok(rubric.criteria.every(c => !c.methods.includes('executed')))
+  }
+})
+
+test('unavailable flag builds cannot pass sanitizers or optimization checks', async () => {
+  const sandbox = { supportsFlags: true, execute: async ({ flags }) => flags ? { status: 'compile_error', stderr: 'unsupported' } : { status: 'ok', stdout: '' } }
+  const r = await runTests({ sandbox, language: 'cpp', source: 'x', algorithmId: 'merge_sort' })
+  assert.equal(r.optimisation.status, 'not_run')
+  assert.equal(r.sanitizers.status, 'not_run')
+})

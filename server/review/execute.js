@@ -21,24 +21,29 @@ export async function runTests({ sandbox, language, source, algorithmId = null, 
   const tests = generateTests(family, { sorted })
   const t0 = Date.now()
   const cases = []
-  let compileError = null
+  let reason = null
+  const expired = () => Date.now() - t0 >= deadlineMs
   let firstOut = null
   for (const tc of tests) {
-    if (Date.now() - t0 > deadlineMs) {
-      cases.push({ tier: tc.tier, name: tc.name, status: 'skipped', pass: null, detail: 'time budget for the review was spent' })
+    if (expired() || reason) {
+      reason ||= 'Review time budget exhausted.'
+      cases.push({ tier: tc.tier, name: tc.name, status: 'skipped', pass: null, detail: reason })
       continue
     }
     const r = await sandbox.execute({ language, source, stdin: tc.stdin, timeLimitMs: tc.tier === 'large' ? 5000 : 2000 })
     if (r.status === 'compile_error') {
-      compileError = r.stderr
-      break
+      return { ran: false, family, ioFormat: IO_FORMATS[family], reason: 'Compilation failed.', compileError: (r.stderr || 'Compilation failed').slice(0, 2000), cases: [], tiers: {}, counterexample: null }
+    }
+    if (r.status === 'error') {
+      reason = 'Sandbox unavailable. Unfinished tests were excluded.'
+      cases.push({ tier: tc.tier, name: tc.name, status: 'error', pass: null })
+      continue
     }
     if (tc === tests[0]) firstOut = r.stdout
     const pass = r.status === 'ok' && tc.check(r.stdout)
     cases.push({ tier: tc.tier, name: tc.name, size: tc.size, status: r.status, pass, timeMs: r.timeMs, memoryKb: r.memoryKb, input: preview(tc.stdin), expected: String(tc.expected).slice(0, 200), got: preview(r.stdout, 200), stderr: r.stderr ? r.stderr.slice(0, 300) : undefined })
-    if (r.status === 'error') break // the sandbox itself failed: stop, report honestly
   }
-  if (compileError) return { ran: true, family, ioFormat: IO_FORMATS[family], compileError: compileError.slice(0, 2000), cases: [], tiers: {}, counterexample: null }
+  if (!cases.some(c => c.pass !== null)) return { ran: false, family, ioFormat: IO_FORMATS[family], reason, cases, tiers: {}, counterexample: null }
   const tiers = {}
   for (const c of cases.filter((x) => x.pass !== null)) {
     const t = (tiers[c.tier] ||= { cases: 0, passed: 0, maxMs: null, maxKb: null })
@@ -54,25 +59,30 @@ export async function runTests({ sandbox, language, source, algorithmId = null, 
   // determinism: the first small case again must give the same output
   let determinism = { status: 'not_run' }
   const first = tests[0]
-  if (first && cases[0]?.status === 'ok') {
+  if (!reason && !expired() && first && cases[0]?.status === 'ok') {
     const again = await sandbox.execute({ language, source, stdin: first.stdin, timeLimitMs: 2000 })
-    determinism = again.status === 'ok' && again.stdout === firstOut ? { status: 'pass', detail: 'The same input gave the same output twice.' } : { status: 'fail', detail: 'The same input gave different output on a second run.' }
+    if (again.status === 'ok') determinism = again.stdout === firstOut ? { status: 'pass', detail: 'The same input gave the same output twice.' } : { status: 'fail', detail: 'The same input gave different output on a second run.' }
   }
   // optimisation levels and sanitizers: C/C++ on Judge0 only (Piston has no compiler flags)
   let optimisation = { status: 'not_run', reason: C_LIKE.has(language) ? 'The sandbox provider does not accept compiler flags (Piston); use Judge0 for -O0/-O2 and sanitizer runs.' : 'Only meaningful for C and C++.' }
   let sanitizers = { ...optimisation }
   if (C_LIKE.has(language) && sandbox.supportsFlags) {
+    const unavailable = { status: 'not_run', reason: 'Flagged runs did not complete successfully.' }
+    const flagged = (t, flags) => reason || expired() ? { status: 'skipped' } : sandbox.execute({ language, source, stdin: t.stdin, flags })
     const small = tests.filter((t) => t.tier === 'small').slice(0, 4)
     const outs = { O0: [], O2: [] }
-    for (const lvl of ['O0', 'O2']) for (const t of small) outs[lvl].push(await sandbox.execute({ language, source, stdin: t.stdin, flags: `-${lvl}` }))
+    for (const lvl of ['O0', 'O2']) for (const t of small) outs[lvl].push(await flagged(t, `-${lvl}`))
     const same = outs.O0.every((r, i) => r.status === outs.O2[i].status && r.stdout === outs.O2[i].stdout)
-    optimisation = { status: same ? 'pass' : 'fail', detail: same ? 'Same output at -O0 and -O2 on the small tier.' : 'Output differs between -O0 and -O2: usually undefined behaviour.' }
+    optimisation = [...outs.O0, ...outs.O2].some(r => r.status !== 'ok') ? unavailable : { status: same ? 'pass' : 'fail', detail: same ? 'Same output at -O0 and -O2 on the small tier.' : 'Output differs between -O0 and -O2: usually undefined behaviour.' }
     const san = []
+    let complete = true
     for (const t of small) {
-      const r = await sandbox.execute({ language, source, stdin: t.stdin, flags: '-fsanitize=address,undefined -fno-omit-frame-pointer -g' })
+      const r = await flagged(t, '-fsanitize=address,undefined -fno-omit-frame-pointer -g')
+      if (r.status !== 'ok') complete = false
+      if (['error', 'compile_error', 'skipped'].includes(r.status)) continue
       if (/AddressSanitizer|runtime error:|LeakSanitizer/.test(r.stderr)) san.push({ test: t.name, report: r.stderr.split('\n').find((l) => /Sanitizer|runtime error:/.test(l))?.slice(0, 200) })
     }
-    sanitizers = { status: san.length ? 'fail' : 'pass', findings: san }
+    sanitizers = !complete && !san.length ? unavailable : { status: san.length ? 'fail' : 'pass', findings: san }
   }
-  return { ran: true, family, ioFormat: IO_FORMATS[family], provider: sandbox.provider, cases, tiers, counterexample, determinism, optimisation, sanitizers, ms: Date.now() - t0 }
+  return { ran: true, reason, family, ioFormat: IO_FORMATS[family], provider: sandbox.provider, cases, tiers, counterexample, determinism, optimisation, sanitizers, ms: Date.now() - t0 }
 }
