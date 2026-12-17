@@ -202,7 +202,11 @@ Check the reported method before interpreting a score.
 
 In AI Mentor or Code Review, ask for KMP string search. When the UI receives a recognised missing
 algorithm, it starts the rate-limited Builder automatically. Offline recipes cover KMP, Union-Find,
-Trie, N-Queens and maximum flow. Other recognised requests may need a model. Detection uses phrases
+Trie, N-Queens, maximum flow and Round Robin. Ask Mentor for a visualizer, then reply “Round Robin”
+or try “visualize Round Robin bursts [5, 2, 1] quantum 2”. The preview opens in chat. Open the
+full player for code and editable input. All processes arrive at zero. Custom bursts stay separate
+from the catalog sample. For unfamiliar names try “visualize <name>”. These builds need a model
+and may fail verification. Detection uses phrases
 and can miss unfamiliar names. Verification compares two implementations on sampled inputs and
 checks growth using steps and elapsed time. Agreement cannot prove correctness or oracle independence.
 
@@ -342,7 +346,7 @@ flowchart TD
 
 ### 4. Measured results
 
-`npm run eval` runs 127 agent cases offline and deterministically (also in CI). The same command with
+`npm run eval` runs 128 agent cases offline and deterministically (also in CI). The same command with
 `--live` runs them on real providers.
 
 | Suite | Cases | Passed | Tool calls per case | p50 latency (offline) |

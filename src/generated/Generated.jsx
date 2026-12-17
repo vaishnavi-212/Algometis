@@ -13,7 +13,7 @@ import { TutorPanel } from '../visualizer/TutorPanel.jsx'
 import { Kicker, Icon, CATEGORY_ACCENT } from '../components/ui.jsx'
 import { ErrorBoundary } from '../components/ErrorBoundary.jsx'
 
-const CAT_LABEL = { searching: 'Searching', sorting: 'Sorting', graphs: 'Graphs', greedy: 'Greedy', dp: 'Dynamic programming', strings: 'Strings', backtracking: 'Backtracking', structures: 'Data structures', flows: 'Network flows', math: 'Math' }
+const CAT_LABEL = { searching: 'Searching', sorting: 'Sorting', graphs: 'Graphs', greedy: 'Greedy', dp: 'Dynamic programming', strings: 'Strings', backtracking: 'Backtracking', structures: 'Data structures', flows: 'Network flows', math: 'Math', scheduling: 'Scheduling' }
 
 /** The "AI-generated" badge with its review status. */
 export function GeneratedBadge({ generated }) {
@@ -71,6 +71,9 @@ const Safe = ({ name, k, children }) => (
   </ErrorBoundary>
 )
 
+// Carry a requested dataset to the player without putting it in a public catalog or URL.
+let requestedExample = null
+
 /** The visualizer page of a generated algorithm (steps from the server). */
 export function GeneratedVisualizePage({ algoId }) {
   const [data, setData] = useState(null)
@@ -90,9 +93,12 @@ export function GeneratedVisualizePage({ algoId }) {
       .generatedOne(algoId)
       .then((r) => {
         setData(r)
-        setInput(r.algorithm.sample)
-        setDraft(JSON.stringify(r.algorithm.sample, null, 2))
-        setRun(r.run)
+        const example = requestedExample?.id === algoId ? requestedExample : null
+        requestedExample = null
+        const initial = example?.input || r.algorithm.sample
+        setInput(initial)
+        setDraft(JSON.stringify(initial, null, 2))
+        setRun(example?.run || r.run)
         api.studied(algoId)
       })
       .catch((e) => setError(e.status === 404 ? null : e.message) || setData(false))
@@ -235,16 +241,45 @@ export function GeneratedVisualizePage({ algoId }) {
   )
 }
 
+function ExamplePreview({ id, input, onReady }) {
+  const [steps, setSteps] = useState([])
+  const [index, setIndex] = useState(0)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    const example = input ? api.generatedRun(id, input) : api.generatedOne(id)
+    example.then(({ run }) => {
+      if (!run?.steps?.length) throw new Error('Example unavailable.')
+      if (active) {
+        setSteps(run.steps)
+        if (input) onReady({ id, input, run })
+      }
+    }).catch(e => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [id, input, onReady])
+  if (!steps.length) return <span role="status">{error || 'Loading example…'}</span>
+  return <>
+    <Stage compact step={steps[index]} input={{}} title="Example" />
+    <div aria-live="polite">{steps[index].message}</div>
+    <div className="row">
+      <button className="btn sm" disabled={!index} onClick={() => setIndex(index - 1)}>Previous</button>
+      <span className="small">{index + 1} / {steps.length}</span>
+      <button className="btn sm" disabled={index === steps.length - 1} onClick={() => setIndex(index + 1)}>Next</button>
+    </div>
+  </>
+}
+
 // A suggestion belongs to one response. Reopening a tab or StrictMode remounts reuse its build.
 const builds = new WeakMap()
 export function BuildOffer({ suggestion, request }) {
+  const [example, setExample] = useState(null)
   const [completed, setCompleted] = useState(null)
   const state = completed?.suggestion === suggestion ? completed.result : null
   const eligible = suggestion?.canBuild && !suggestion.pending && !suggestion.algorithm
   useEffect(() => {
     if (!eligible) return
     if (!builds.has(suggestion)) {
-      const task = api.buildAlgorithm(request.slice(0, 2000), suggestion.name)
+      const task = api.buildAlgorithm((suggestion.request || request).slice(0, 2000), suggestion.name)
         .catch(e => ({ status: 'error', message: e.status === 429 ? 'Builder limit reached. Try again later.' : e.message }))
       builds.set(suggestion, task)
     }
@@ -263,7 +298,7 @@ export function BuildOffer({ suggestion, request }) {
         This needs <strong>{suggestion.name}</strong>.
       </div>
       {algo ? (
-        <a className="btn sm" href={algo.url || `#/visualize/${algo.id}`}>
+        <a className="btn sm" onClick={() => { requestedExample = example?.input === suggestion.input ? example : null }} href={algo.url || `#/visualize/${algo.id}`}>
           Open {algo.name} <Icon name="arrow" size={12} />
         </a>
       ) : state ? null : eligible ? (
@@ -273,6 +308,7 @@ export function BuildOffer({ suggestion, request }) {
       )}
       {state && <div className={`banner small ${state.status === 'verified' || state.status === 'exists' ? 'ok' : 'warn'}`}>{state.message}</div>}
       {algo && <span className="tiny muted">{algo.generated?.label || algo.label}</span>}
+      {algo && !algo.builtin && <Safe name="Example" k={algo.id}><ExamplePreview key={algo.id} id={algo.id} input={suggestion.input} onReady={setExample} /></Safe>}
       {state?.trace?.length > 0 && <TracePanel trace={state.trace} />}
       {state?.closest && (
         <a className="btn sm" href={state.closest.url}>

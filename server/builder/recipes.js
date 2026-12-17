@@ -735,6 +735,95 @@ function gen(n, rand) {
 }`,
     },
   },
+  {
+    match: /\bround[ -]?robin\b/i,
+    spec: {
+      id: 'round_robin',
+      name: 'Round Robin',
+      aliases: ['Round Robin scheduling', 'Round-Robin CPU scheduling'],
+      category: 'scheduling',
+      description: 'Share one CPU among processes arriving at time zero. Each takes up to one quantum before returning to the back of the ready queue.',
+      whenToUse: 'Compare completion times when several ready processes share a CPU.',
+      pitfalls: 'All processes arrive together. Context switches take no time. Here s counts dispatched slices and n counts processes.',
+      complexity: { time: 'O(n + s)', space: 'O(n)' },
+      growth: 'n',
+      growthBase: 2,
+      view: 'timeline',
+      inputSchema: { type: 'object', required: ['bursts', 'quantum'], additionalProperties: false, properties: {
+        bursts: { type: 'array', minItems: 1, maxItems: 16, items: { type: 'integer', minimum: 1, maximum: 6 } },
+        quantum: { type: 'integer', minimum: 1, maximum: 20 },
+      } },
+      example: { bursts: [4, 2], quantum: 2 },
+      edgeCases: [{ bursts: [1], quantum: 5 }, { bursts: [3, 3], quantum: 1 }, { bursts: [5, 2, 1], quantum: 2 }],
+      code: { javascript: `function roundRobin(bursts, quantum) {
+  const left = bursts.slice(), finish = [];
+  const queue = bursts.map((_, i) => i);
+  let time = 0, head = 0, size = queue.length;
+  while (size) {
+    const i = queue[head];
+    head = (head + 1) % queue.length;
+    size--;
+    const slice = Math.min(quantum, left[i]); //@dispatch
+    time += slice;
+    left[i] -= slice;
+    if (left[i]) queue[(head + size++) % queue.length] = i;
+    else finish[i] = time;
+  }
+  return finish; //@done
+}` },
+      source: `
+function run(input, step) {
+  const left = input.bursts.slice()
+  const queue = []
+  const finish = []
+  const activities = []
+  for (let i = 0; i < left.length; i++) queue.push(i)
+  let size = queue.length
+  let head = 0
+  let time = 0
+  while (size > 0) {
+    const i = queue[head]
+    head = (head + 1) % queue.length
+    size--
+    const start = time
+    const slice = Math.min(input.quantum, left[i])
+    time += slice
+    left[i] -= slice
+    if (left[i] > 0) {
+      queue[(head + size) % queue.length] = i
+      size++
+    } else finish[i] = time
+    const name = 'ABCDEFGHIJKLMNOP'[i]
+    activities.push({name: name + ' #' + (activities.length + 1), start: start, end: time, state: 'chosen'})
+    step('dispatch', name + ' runs from ' + start + ' to ' + time + '. ' + (left[i] ? left[i] + ' left.' : 'Finished.'),
+      left[i] ? 'The quantum expired. Move this process behind the other ready processes.' : 'No work remains for this process. Remove it from the queue.',
+      {time: time, quantum: input.quantum, remaining: left.join(', ')}, () => ({kind: 'timeline', cpu: true, activities: activities.slice(), lastEnd: time}))
+  }
+  const summary = 'Completion times in process order: ' + finish.join(', ') + '.'
+  step('done', summary, 'The ready queue is empty.', {time: time}, () => ({kind: 'timeline', cpu: true, activities: activities, lastEnd: time}))
+  return {answer: finish, compare: finish, summary: summary}
+}
+
+function oracle(input) {
+  const finish = []
+  for (let i = 0; i < input.bursts.length; i++) {
+    const rounds = Math.ceil(input.bursts[i] / input.quantum)
+    let total = 0
+    for (let j = 0; j < input.bursts.length; j++) {
+      total += Math.min(input.bursts[j], (j <= i ? rounds : rounds - 1) * input.quantum)
+    }
+    finish.push(total)
+  }
+  return finish
+}
+
+function gen(n, rand) {
+  const bursts = []
+  for (let i = 0; i < Math.max(1, Math.min(n, 16)); i++) bursts.push(1 + Math.floor(rand() * 6))
+  return {bursts: bursts, quantum: 1 + Math.floor(rand() * 4)}
+}`,
+    },
+  },
 ]
 
 /** The offline recipe for a request, if one matches. */

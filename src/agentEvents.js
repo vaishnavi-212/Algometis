@@ -36,7 +36,7 @@ export function fromSupervisor(r) {
   const solve = r.results?.solve
   const onlySolve = solve && (r.handoffs || []).every((h) => h.agent === 'solve')
   // v13: the Supervisor's (personalised, grounded) answer and the retrieved items it used
-  const rag = { sources: r.sources || [], retrieval: r.retrieval || null }
+  const rag = { ...(r.buildSuggestion && { buildSuggestion: r.buildSuggestion }), ...(r.suggestAlgorithm && { suggestAlgorithm: r.suggestAlgorithm }), sources: r.sources || [], retrieval: r.retrieval || null }
   if (onlySolve) return { ...solve, ...(solve.status === 'done' ? {} : { message: r.message }), personal: solve.status === 'done' ? r.message : null, ...rag, trace: r.trace, threadId: r.threadId, runId: r.runId, handoffs: r.handoffs }
   return { ...(solve || {}), status: solve?.status === 'done' && solve.recommendation ? 'done' : 'answered', message: r.message, ...rag, trace: r.trace, threadId: r.threadId, runId: r.runId, handoffs: r.handoffs || [] }
 }

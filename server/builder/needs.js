@@ -66,3 +66,31 @@ export function closestBuiltin(text) {
   }
   return best && best.score > 0 ? { id: best.id, name: best.name } : { id: 'bfs', name: ALGORITHMS.bfs.name }
 }
+
+// Keep the intent across a clarification even if the next message is just a name.
+export function visualizationTarget(message, answering = false) {
+  const text = message.trim().replace(/[?.!]+$/, '')
+  const visual = /\b(?:vi[sz]uali[sz](?:e|er|ation)|animate|animation)\b/i
+  const known = identifyNeed(text)
+  if (known?.name === 'Round Robin') {
+    const bursts = text.match(/\bbursts?(?: times?)?\s*[:=]?\s*\[?\s*(\d+(?:\s*,\s*\d+)*)/i)
+    const quantum = text.match(/\bquantum\s*(?:of|is|:|=)?\s*(\d+)/i)
+    if (bursts || quantum) known.input = { bursts: bursts ? bursts[1].split(',').map(Number) : [4, 2], quantum: quantum ? Number(quantum[1]) : 2 }
+  }
+  if (!answering && !visual.test(text)) {
+    return known && (known.input || findStandalone(text, known.name) || /^(?:show me |build |generate |create |i want )(?:an? )?/i.test(text)) ? known : null
+  }
+  const candidate = text.replace(/\s+(?:vi[sz]uali[sz](?:er|ation)|animation)(?:\s+please)?$/i, '').replace(/^.*?\b(?:vi[sz]uali[sz](?:e|er|ation)|animate|animation)\s+(?:for |of |on |the )?/i, '')
+    .replace(visual, '').replace(/^(?:please |show me |give me |can i get |an? |the )+/i, '')
+    .replace(/\s+(?:please|as an? example|with .*)$/i, '').trim()
+  const builtin = builtinNamed(candidate)
+  if (builtin) return { builtin }
+  if (known) return known
+  if (!candidate || /^(?:a|an|the|can i get|show me|please)$/i.test(candidate) || /^(?:as )?(?:an? )?(?:example|algo(?:rithm)?|sorting|something|one)$/i.test(candidate)) return {}
+  return /^[a-z][a-z0-9 '+*-]{0,69}$/i.test(candidate) && candidate.split(/ +/).length <= 6 ? { name: candidate } : null
+}
+
+function findStandalone(text, name) {
+  return name.toLowerCase() === text.toLowerCase() || RECIPES.some(r =>
+    r.spec.name === name && (r.spec.aliases.some(a => a.toLowerCase() === text.toLowerCase()) || text.match(r.match)?.[0] === text))
+}

@@ -346,7 +346,7 @@ export function TimelineView({ view }) {
         })}
         {view.lastEnd != null && <line x1={x(view.lastEnd)} x2={x(view.lastEnd)} y1={2} y2={H - 24} style={{ stroke: 'var(--v-path)', strokeWidth: 2, strokeDasharray: '5 4', transition: 'all .3s' }} />}
       </svg>
-      <Legend items={[['checking', 'var(--v-swap)'], ['picked', 'var(--v-found)'], ['skipped (overlap)', 'var(--v-pivot)'], ['room busy until', 'var(--v-path)']]} />
+      <Legend items={view.cpu ? [['CPU slice', 'var(--v-found)'], ['elapsed time', 'var(--v-path)']] : [['checking', 'var(--v-swap)'], ['picked', 'var(--v-found)'], ['skipped (overlap)', 'var(--v-pivot)'], ['room busy until', 'var(--v-path)']]} />
     </div>
   )
 }

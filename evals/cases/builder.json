@@ -1,6 +1,7 @@
 {
   "description": "v13 Algorithm Builder: requests for algorithms outside the 22 built-ins. Offline, the Builder submits hand-written recipes through the same verification gate; with no recipe it must report an honest failure that names a verified built-in. Requests for built-ins and repeated requests must not build anything. Injection text in the request is data.",
   "cases": [
+    { "id": "round-robin", "request": "round robin", "expect": { "status": "verified", "id": "round_robin", "view": "timeline" } },
     { "id": "kmp-named", "request": "I need the KMP algorithm to find a word in a long text", "expect": { "status": "verified", "id": "kmp_search", "view": "table" } },
     { "id": "kmp-story", "request": "Find every place a DNA pattern appears inside a genome string (pattern matching)", "expect": { "status": "verified", "id": "kmp_search" } },
     { "id": "union-find", "request": "Group students into friend circles: union find with path compression", "expect": { "status": "verified", "id": "union_find", "view": "graph" } },

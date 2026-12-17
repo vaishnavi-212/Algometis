@@ -151,7 +151,7 @@ export function SolvePage({ store, setStore, health }) {
         {result && result.status !== 'done' && (
           <div className="card">
             <div className="card-b stack" style={{ paddingTop: 16 }}>
-              <div>{result.message}</div>
+              {!result.buildSuggestion && !result.suggestAlgorithm && <div>{result.message}</div>}
               {result.buildSuggestion && <BuildOffer suggestion={result.buildSuggestion} request={[...messages].reverse().find((x) => x.role === 'me')?.text || ''} />}
               {result.suggestAlgorithm && (
                 <a className="btn sm" href={`#/visualize/${result.suggestAlgorithm}`} style={{ alignSelf: 'flex-start' }}>

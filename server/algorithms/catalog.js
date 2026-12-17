@@ -136,8 +136,8 @@ export function summarizeRun(run, name) {
  * When a problem or a piece of code needs an algorithm outside the 22 built-ins: the generated one
  * the student can already open, or an offer to build it (Solve and Code Review add this to replies).
  */
-export async function buildSuggestion(text, studentId) {
-  const need = identifyNeed(text)
+export async function buildSuggestion(text, studentId, target = null) {
+  const need = target || identifyNeed(text)
   if (!need) return null
   const rec = generatedStore ? await generatedStore.findByName(need.name) : null
   const visible = rec && (await generatedStore.getVisible(rec.id, studentId))

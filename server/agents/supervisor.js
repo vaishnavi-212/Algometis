@@ -10,6 +10,8 @@
 //
 // Offline (no API keys) the same loop runs on deterministic routing rules (server/llm/mock.js).
 
+import { visualizationTarget } from '../builder/needs.js'
+import { buildSuggestion } from '../algorithms/catalog.js'
 import crypto from 'node:crypto'
 import { T } from '../agent/trace.js'
 import { emitTrace, emitEvent } from '../agent/events.js'
@@ -175,6 +177,27 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
     await checkpointer.put(key, state)
     const msg = status === 'clarify' ? extra.questions.join('\n') : extra.question
     return { status, threadId, message: msg, ...extra, handoffs: state.handoffs, results: state.results, trace }
+  }
+
+  const answering = state.pending?.type === 'visualizer'
+  if (!state.attachments.code && !state.attachments.algoId && !calendarIntent && (!state.pending || answering)) {
+    const target = visualizationTarget(message, answering)
+    if (target && !target.name && !target.builtin && !answering) {
+      const question = 'Which algorithm would you like to see? Try Round Robin or binary search.'
+      state.pending = { type: 'visualizer' }
+      trace.push(T.interrupt('supervisor', 'Waiting for an algorithm name', [question]))
+      return pause('ask', { question, questions: [question] })
+    }
+    if (target?.name || target?.builtin) {
+      const suggestion = target.name ? await buildSuggestion(message, ctx.studentId, target) : null
+      trace.push(T.decision('supervisor', 'Looked up the requested visualizer', target))
+      await checkpointer.delete(key)
+      return { status: 'done', threadId, trace, results: {}, handoffs: [],
+        message: target.builtin ? 'Open the visualizer to walk through the example.' :
+          suggestion.algorithm ? 'Here’s your saved example.' : 'I’ll check whether I can build a verified example for you.',
+        ...(suggestion ? { buildSuggestion: { ...suggestion, request: studentText(), input: target.input } } : { suggestAlgorithm: target.builtin }) }
+    }
+    if (answering) state.pending = null
   }
 
   async function handoff(agentId, taskText, callId) {

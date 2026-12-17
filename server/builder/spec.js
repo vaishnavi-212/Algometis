@@ -21,7 +21,7 @@ import { ALGORITHMS, CATEGORIES } from '../../shared/registry.js'
 
 export const VIEWS = ['array', 'graph', 'table', 'items', 'timeline']
 export const GROWTH = { 1: 0, 'log n': 0.3, n: 1, 'n log n': 1.25, 'n^2': 2, 'n^3': 3, '2^n': null }
-export const GENERATED_CATEGORIES = [...CATEGORIES.map((c) => c.id), 'strings', 'backtracking', 'structures', 'flows', 'math']
+export const GENERATED_CATEGORIES = [...CATEGORIES.map((c) => c.id), 'strings', 'backtracking', 'structures', 'flows', 'math', 'scheduling']
 
 /** A small JSON-schema subset: type, properties, required, additionalProperties:false, items, enum, min/max. */
 export function checkSchema(schema, value, at = 'input', depth = 0) {
