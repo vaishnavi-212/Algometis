@@ -11,8 +11,6 @@
 // host your own). With the adapter unset the app works fully in static mode and every criterion that
 // needs execution reports "not run".
 
-import { performance } from 'node:perf_hooks'
-
 const PUBLIC_HOSTS = [/(^|\.)emkc\.org$/i, /(^|\.)judge0\.com$/i, /(^|\.)rapidapi\.com$/i, /(^|\.)sulu\.sh$/i]
 
 // Piston runtime names and Judge0 CE language ids (defaults of a standard install).
@@ -29,7 +27,7 @@ export function refuseUrl(url) {
     return 'SANDBOX_URL is not a valid URL'
   }
   if (!/^https?:$/.test(u.protocol)) return 'SANDBOX_URL must be http(s)'
-  if (PUBLIC_HOSTS.some((re) => re.test(u.hostname))) return `${u.hostname} is a public shared instance; point SANDBOX_URL at a sandbox you host yourself`
+  if (PUBLIC_HOSTS.some((re) => re.test(u.hostname.replace(/\.+$/, '')))) return `${u.hostname} is a public shared instance; point SANDBOX_URL at a sandbox you host yourself`
   return null
 }
 
@@ -51,8 +49,15 @@ export function createSandbox({ provider, url, token, timeoutMs = 20000, fetchIm
     const ctl = new AbortController()
     const timer = setTimeout(() => ctl.abort(), timeoutMs)
     try {
-      const res = await fetchImpl(`${base}${path}`, { method: 'POST', headers, body: JSON.stringify(body), signal: ctl.signal })
-      const text = await res.text()
+      const res = await fetchImpl(`${base}${path}`, { method: 'POST', redirect: 'error', headers, body: JSON.stringify(body), signal: ctl.signal })
+      const chunks = []
+      let bytes = 0
+      for await (const chunk of res.body) {
+        bytes += chunk.length
+        if (bytes > 1024 * 1024) throw new Error('Sandbox response exceeds 1 MiB')
+        chunks.push(chunk)
+      }
+      const text = Buffer.concat(chunks).toString('utf8')
       if (!res.ok) throw new Error(`sandbox HTTP ${res.status}: ${text.slice(0, 200)}`)
       return JSON.parse(text)
     } finally {
@@ -71,10 +76,10 @@ export function createSandbox({ provider, url, token, timeoutMs = 20000, fetchIm
         const status = run.signal === 'SIGKILL' ? 'timeout' : run.signal || run.code ? 'runtime_error' : 'ok'
         return { status, stdout: String(run.stdout || ''), stderr: String(run.stderr || '').slice(0, 2000), timeMs: Number.isFinite(run.cpu_time) ? run.cpu_time : null, memoryKb: Number.isFinite(run.memory) ? Math.round(run.memory / 1024) : null, timeSource: Number.isFinite(run.cpu_time) ? 'sandbox' : null }
       }
-      const r = await post('/submissions?base64_encoded=false&wait=true', { source_code: source, language_id: JUDGE0[language], stdin, cpu_time_limit: timeLimitMs / 1000, memory_limit: 256000, ...(flags ? { compiler_options: flags } : {}) })
+      const r = await post('/submissions?base64_encoded=false&wait=true', { source_code: source, enable_network: false, language_id: JUDGE0[language], stdin, cpu_time_limit: timeLimitMs / 1000, memory_limit: 256000, ...(flags ? { compiler_options: flags } : {}) })
       const id = r.status?.id
       const status = id === 3 ? 'ok' : id === 6 ? 'compile_error' : id === 5 ? 'timeout' : id >= 7 && id <= 12 ? 'runtime_error' : id === 4 ? 'ok' : 'error'
-      return { status, stdout: String(r.stdout || ''), stderr: String(r.stderr || r.compile_output || r.message || '').slice(0, 2000), timeMs: r.time ? Math.round(Number(r.time) * 1000) : null, memoryKb: Number.isFinite(r.memory) ? r.memory : null, timeSource: 'sandbox' }
+      return { status, compilerOutput: String(r.compile_output || '').slice(0, 2000), stdout: String(r.stdout || ''), stderr: String(r.stderr || r.compile_output || r.message || '').slice(0, 2000), timeMs: r.time ? Math.round(Number(r.time) * 1000) : null, memoryKb: Number.isFinite(r.memory) ? r.memory : null, timeSource: 'sandbox' }
     } catch (e) {
       log({ level: 'warn', msg: 'sandbox request failed', error: e.message })
       return { status: 'error', stdout: '', stderr: e.name === 'AbortError' ? `sandbox timed out after ${timeoutMs} ms` : e.message, timeMs: null, memoryKb: null }

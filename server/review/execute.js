@@ -65,11 +65,16 @@ export async function runTests({ sandbox, language, source, algorithmId = null, 
   }
   // optimisation levels and sanitizers: C/C++ on Judge0 only (Piston has no compiler flags)
   let optimisation = { status: 'not_run', reason: C_LIKE.has(language) ? 'The sandbox provider does not accept compiler flags (Piston); use Judge0 for -O0/-O2 and sanitizer runs.' : 'Only meaningful for C and C++.' }
+  let warnings = null
   let sanitizers = { ...optimisation }
   if (C_LIKE.has(language) && sandbox.supportsFlags) {
     const unavailable = { status: 'not_run', reason: 'Flagged runs did not complete successfully.' }
     const flagged = (t, flags) => reason || expired() ? { status: 'skipped' } : sandbox.execute({ language, source, stdin: t.stdin, flags })
     const small = tests.filter((t) => t.tier === 'small').slice(0, 4)
+    const lint = await flagged(small[0], '-Wall -Wextra -Wpedantic')
+    if (lint.status === 'ok' && typeof lint.compilerOutput === 'string') {
+      warnings = lint.compilerOutput.split('\n').filter(line => /warning:/i.test(line))
+    }
     const outs = { O0: [], O2: [] }
     for (const lvl of ['O0', 'O2']) for (const t of small) outs[lvl].push(await flagged(t, `-${lvl}`))
     const same = outs.O0.every((r, i) => r.status === outs.O2[i].status && r.stdout === outs.O2[i].stdout)
@@ -84,5 +89,5 @@ export async function runTests({ sandbox, language, source, algorithmId = null, 
     }
     sanitizers = !complete && !san.length ? unavailable : { status: san.length ? 'fail' : 'pass', findings: san }
   }
-  return { ran: true, reason, family, ioFormat: IO_FORMATS[family], provider: sandbox.provider, cases, tiers, counterexample, determinism, optimisation, sanitizers, ms: Date.now() - t0 }
+  return { ran: true, reason, family, ioFormat: IO_FORMATS[family], provider: sandbox.provider, cases, tiers, counterexample, determinism, optimisation, sanitizers, warnings, ms: Date.now() - t0 }
 }

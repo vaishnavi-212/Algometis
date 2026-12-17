@@ -186,7 +186,11 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
   const unused = unusedVariables(src, lang.id)
   const longest = Math.max(0, ...a.functions.map((f) => f.length))
   criteria.quality = [
-    notRun('Compiler or linter warning flags', 'Only static warning patterns are checked.'),
+    Array.isArray(execution?.warnings)
+      ? check('Compiler warning flags', execution.warnings.length ? 'warn' : 'pass', 'executed', 'medium',
+          execution.warnings.slice(0, 5).map(text => ({ text, note: 'compiler output' })),
+          `Judge0 returned ${execution.warnings.length} warnings with -Wall -Wextra -Wpedantic.`)
+      : notRun('Compiler or linter warning flags', 'Requires a successful C or C++ warning build on Judge0.'),
     paradigmCheck(paradigm, a, src),
     check('Warning cleanliness (lint-style checks)', lint.length + unused.length > 3 ? 'warn' : lint.some((i) => i.severity !== 'low') ? 'warn' : 'pass', 'static', 'medium', [...fromIssues(src, lint), ...unused.map((u) => ev(src, u.line, `${u.name} is never used`))], `${lint.length} style warning(s), ${unused.length} unused variable(s). (Static checks, not a real compiler run.)`),
     check('Modularity and readability', a.functions.length <= 1 && a.lines > 40 ? 'warn' : longest > 60 ? 'warn' : 'pass', 'static', 'medium', a.functions.slice(0, 3).map((f) => ev(src, f.line, `${f.name}(): ${f.length} lines`)), `${a.functions.length} function(s); the longest is ${longest} lines.`),
@@ -198,6 +202,8 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
   criteria.numeric = [
     usesFloat ? check('Epsilon comparisons', num(['float_eq']).length ? 'fail' : 'pass', 'static', 'medium', fromIssues(src, num(['float_eq'])), num(['float_eq']).length ? 'Floating-point values compared with ==.' : 'No exact floating-point comparison found.') : na('Epsilon comparisons', 'The program uses no floating-point values.'),
     usesFloat ? check('Catastrophic cancellation', num(['cancellation']).length ? 'warn' : 'pass', 'static', 'low', fromIssues(src, num(['cancellation'])), num(['cancellation']).length ? 'Subtraction of nearly equal products.' : 'No cancellation-prone expression found.') : na('Catastrophic cancellation', 'The program uses no floating-point values.'),
+    ...(/\b(?:nan|infinity|inf)\b/i.test(src) ? [check('Non-finite literals', 'info', 'static', 'low',
+      [ev(src, src.split('\n').findIndex(line => /\b(?:nan|infinity|inf)\b/i.test(line)) + 1)], 'Check that non-finite sentinel values cannot reach the output.')] : []),
     check('Overflow to infinity or wrap-around', num(['overflow_inf', 'mid_overflow', 'int_product', 'cast_trunc']).length ? 'warn' : 'pass', 'static', 'low', fromIssues(src, num(['overflow_inf', 'mid_overflow', 'int_product', 'cast_trunc'])), 'Looks for fast-growing expressions and narrowing casts.'),
   ]
 
@@ -240,7 +246,7 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
   const tiersRan = ran ? ['small', 'medium', 'large'].filter((t) => tier(t)) : []
   criteria.diagnostics = [
     ran ? check('Scores by input tier', tiersRan.every((t) => tier(t).passed === tier(t).cases) ? 'pass' : tiersRan.some((t) => tier(t).passed > 0) ? 'warn' : 'fail', 'executed', 'high', tiersRan.map((t) => ({ line: null, text: `${t}: ${tier(t).passed}/${tier(t).cases}`, note: 'sandbox' })), tiersRan.map((t) => `${t} ${Math.round((100 * tier(t).passed) / tier(t).cases)}%`).join(' · ')) : notRun('Scores by input tier', why),
-    ran ? check('Counterexample', execution.counterexample ? 'fail' : 'pass', 'executed', 'high', execution.counterexample ? [{ line: null, text: execution.counterexample.input, note: `expected ${execution.counterexample.expected}, got ${execution.counterexample.got || '(nothing)'}` }] : [], execution.counterexample ? `First failure: ${execution.counterexample.name}.` : 'No failing input found in the generated tiers.') : check('Counterexample', 'not_run', 'executed', null, correctnessIssues.slice(0, 2).map((i) => ({ line: i.line, text: i.text ?? lineText(src, i.line), note: `likely failure point (static hypothesis): ${i.message}` })), 'A concrete counterexample needs the sandbox; static likely failure points are listed instead.'),
+    ran && execution.reason && !execution.counterexample ? notRun('Counterexample', why) : ran ? check('Counterexample', execution.counterexample ? 'fail' : 'pass', 'executed', 'high', execution.counterexample ? [{ line: null, text: execution.counterexample.input, note: `expected ${execution.counterexample.expected}, got ${execution.counterexample.got || '(nothing)'}` }] : [], execution.counterexample ? `First failure: ${execution.counterexample.name}.` : 'No failing input found in the generated tiers.') : check('Counterexample', 'not_run', 'executed', null, correctnessIssues.slice(0, 2).map((i) => ({ line: i.line, text: i.text ?? lineText(src, i.line), note: `likely failure point (static hypothesis): ${i.message}` })), 'A concrete counterexample needs the sandbox; static likely failure points are listed instead.'),
   ]
 
   return finalize(criteria, { ran, noSandbox, why, language: lang, firstClass: lang.firstClass !== false, ai })
@@ -256,7 +262,7 @@ function finalize(criteria, { ran, noSandbox, why, language, firstClass, ai }) {
     const scored = checks.filter((k) => POINTS[k.status] !== undefined)
     const score = c.id === 'integrity' || !scored.length ? null : Math.round((10 * scored.reduce((s, k) => s + POINTS[k.status], 0)) / scored.length) / 10
     const notRunCount = checks.filter((k) => k.status === 'not_run').length
-    const methods = [...new Set(scored.map((k) => k.method))]
+    const methods = [...new Set(checks.filter(k => k.status !== 'not_run' && k.status !== 'not_applicable').map(k => k.method))]
     const status = c.id === 'integrity' ? 'not_scored' : !scored.length ? (notRunCount ? 'not_run' : 'not_applicable') : notRunCount ? 'partial' : 'scored'
     const confs = scored.map((k) => k.confidence).filter(Boolean)
     const confidence = !confs.length ? null : confs.includes('low') ? 'low' : confs.every((x) => x === 'high') ? 'high' : 'medium'

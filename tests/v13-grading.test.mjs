@@ -287,3 +287,17 @@ test('unavailable flag builds cannot pass sanitizers or optimization checks', as
   assert.equal(r.optimisation.status, 'not_run')
   assert.equal(r.sanitizers.status, 'not_run')
 })
+
+test('Judge0 warning evidence comes from the compiler and redirects are disabled', async () => {
+  assert.ok(refuseUrl('https://emkc.org.'))
+  const sandbox = createSandbox({ provider: 'judge0', url: 'https://sandbox.internal', fetchImpl: async (_, init) => {
+    assert.equal(init.redirect, 'error')
+    const body = JSON.parse(init.body)
+    assert.equal(body.enable_network, false)
+    return Response.json({ status: { id: 3 }, stdout: '', compile_output: body.compiler_options?.includes('-Wall') ? 'main.c:1: warning: unused variable' : '' })
+  } })
+  const execution = await runTests({ sandbox, language: 'c', source: 'x', algorithmId: 'merge_sort' })
+  const check = rubricFor('c', execution).criteria[3].checks.find(k => k.name === 'Compiler warning flags')
+  assert.equal(check.status, 'warn')
+  assert.match(check.evidence[0].text, /unused variable/)
+})
