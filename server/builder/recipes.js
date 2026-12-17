@@ -824,6 +824,85 @@ function gen(n, rand) {
 }`,
     },
   },
+  {
+    match: /(?<!multiple )(?<!multivariate )(?<!non-)\blinear regression\b/i,
+    spec: {
+      id: 'linear_regression',
+      name: 'Linear regression',
+      aliases: ['Simple linear regression'],
+      category: 'math',
+      description: 'Fit a straight line to (x, y) points by minimizing the sum of squared vertical errors.',
+      whenToUse: 'Estimate a numeric outcome from one predictor when the trend is roughly straight.',
+      pitfalls: 'Identical x values cannot determine a unique slope. Predictions outside the observed range can be misleading.',
+      complexity: { time: 'O(n)', space: 'O(1)' },
+      growth: 'n', growthBase: 4, view: 'table',
+      inputSchema: { type: 'object', required: ['points'], additionalProperties: false, properties: {
+        points: { type: 'array', minItems: 2, maxItems: 32, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'integer', minimum: -1000, maximum: 1000 } } },
+      } },
+      example: { points: [[1,3],[2,5],[3,7]] },
+      edgeCases: [{points:[[1,2],[1,4]]}, {points:[[-1,3],[2,-3]]}, {points:[[0,4],[1,4],[3,4]]}],
+      code: { javascript: `function fit(points) {
+  let sx = 0, sy = 0, xx = 0, xy = 0;
+  for (const [x,y] of points) {
+    sx += x; sy += y; xx += x*x; xy += x*y; //@add
+  }
+  const n = points.length;
+  const d = n*xx - sx*sx;
+  if (!d) return null; //@constant
+  const slope = (n*xy - sx*sy) / d; //@slope
+  return [slope, (sy - slope*sx)/n]; //@line
+}` },
+      source: `
+function run(input, step) {
+  const n = input.points.length
+  let sx = 0, sy = 0, xx = 0, xy = 0
+  let count = 0
+  let fit = null
+  const table = () => ({kind:'table', plot:{points:input.points,count:count,fit:fit}, rowHeaders:['Totals'], colHeaders:['Σx','Σy','Σx²','Σxy'], cells:[[sx,sy,xx,xy]], highlight:{}})
+  for (const point of input.points) {
+    const x = point[0], y = point[1]
+    sx += x
+    sy += y
+    xx += x*x
+    xy += x*y
+    count++
+    step('add', 'Add point (' + x + ', ' + y + ').', 'Accumulate the four sums needed to fit the line.', {x:x,y:y}, table)
+  }
+  const d = n*xx - sx*sx
+  if (d === 0) {
+    step('constant', 'No unique slope.', 'All x values are equal.', {d:d}, table)
+    return {answer:'No unique slope', compare:'constant', summary:'No unique slope'}
+  }
+  const m = (n*xy - sx*sy)/d
+  step('slope', 'Slope = ' + m, 'Divide the joint variation of x and y by the variation of x.', {slope:m}, table)
+  const b = (xx*sy-sx*xy)/d
+  fit = [m,b]
+  const line = 'y = ' + m + 'x' + (b < 0 ? ' - ' : ' + ') + Math.abs(b)
+  step('line', line, 'Choose the intercept so the line passes through the mean point.', {slope:m,intercept:b}, table)
+  return {answer:[m,b], compare:fit, summary:line}
+}
+
+function oracle(input) {
+  let top = 0, bottom = 0, intercept = 0
+  const p = input.points
+  for (let i = 0; i < p.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const dx = p[i][0]-p[j][0]
+      top += dx*(p[i][1]-p[j][1])
+      bottom += dx*dx
+      intercept += dx*(p[i][0]*p[j][1]-p[j][0]*p[i][1])
+    }
+  }
+  return bottom ? [top/bottom,intercept/bottom] : 'constant'
+}
+
+function gen(n,rand) {
+  const points = []
+  for (let i = 0; i < Math.max(2,n); i++) points.push([Math.floor(rand()*21)-10, Math.floor(rand()*21)-10])
+  return {points:points}
+}`,
+    },
+  },
 ]
 
 /** The offline recipe for a request, if one matches. */

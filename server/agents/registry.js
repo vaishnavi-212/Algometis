@@ -32,7 +32,7 @@ export async function runSolve(task, ctx) {
   const r = await runSolveGraph(task, ctx)
   // v13: a story that needs an algorithm outside the 22 built-ins gets the generated one, or an offer to build it
   if (r && r.status !== 'clarify' && typeof task.message === 'string') {
-    const suggestion = await buildSuggestion(task.message, task.studentId || 'anonymous').catch(() => null)
+    const suggestion = await buildSuggestion(task.message, task.studentId || 'anonymous', r.method ? { name: r.method } : null).catch(() => null)
     if (!suggestion) return r
     if (r.status === 'refused' || r.status === 'unmatched') {
       // it is an algorithms question after all: say so instead of the off-topic or unmatched reply

@@ -287,3 +287,18 @@ test('Mentor keeps visualizer intent across replies and reuses a verified Round 
   assert.equal((await ask('shell sort')).buildSuggestion.name, 'shell sort')
   assert.equal((await ask('visualize shell sort')).buildSuggestion.name, 'shell sort')
 })
+
+test('regression handles negative slopes, noisy inputs and identical predictors', async () => {
+  const generated = fresh()
+  configureCatalog({ generated, sandbox })
+  await refreshCatalog()
+  const built = await build('simple linear regression', { generated })
+  assert.equal(built.status, 'verified')
+  const fit = async points => (await runAlgorithm('linear_regression', { points }, { studentId: 'stu_a' })).result.answer
+  assert.deepEqual(await fit([[-1,3],[2,-3]]), [-2,1])
+  assert.deepEqual(await fit([[0,1],[1,4],[2,3]]), [1,5/3])
+  assert.equal(await fit([[2,4],[2,5]]), 'No unique slope')
+  const sample = await runAlgorithm('linear_regression', { points: [[1,3],[2,5],[3,7]] }, { studentId: 'stu_a' })
+  assert.equal(sample.steps[0].view.plot.count, 1)
+  assert.deepEqual(sample.steps.at(-1).view.plot.fit, [2,1])
+})

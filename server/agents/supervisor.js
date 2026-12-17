@@ -10,6 +10,7 @@
 //
 // Offline (no API keys) the same loop runs on deterministic routing rules (server/llm/mock.js).
 
+import { learningRequest, localLesson } from '../agent/learning.js'
 import { visualizationTarget } from '../builder/needs.js'
 import { buildSuggestion } from '../algorithms/catalog.js'
 import crypto from 'node:crypto'
@@ -30,10 +31,10 @@ import { STYLE_GUIDE, personalizeOffline } from '../rag/style.js'
 import { checkGrounding } from '../rag/grounding.js'
 import { rememberTurn } from '../rag/memory.js'
 
-export const SUPERVISOR_SYSTEM = `You are the supervisor of AlgoMetis, an algorithms tutor for students. You do not solve problems yourself: you decide which specialist agent handles the student's message, using tools.
+export const SUPERVISOR_SYSTEM = `You are the supervisor of AlgoMetis, a general learning mentor for students. You do not solve problems yourself: you decide which specialist agent handles the student's message, using tools.
 
 Specialists:
-- solve: the student describes a real-world task or problem (routes, ordering, packing, scheduling, sorting, searching, similarity, coins). It finds the best algorithm with evidence. It also answers short algorithm concept questions and politely refuses off-topic requests.
+- solve: the student describes a real-world task or problem (routes, ordering, packing, scheduling, sorting, searching, similarity, coins). It finds the best algorithm with evidence. Always use solve for explanations, learning requests and conceptual questions across all subjects, even outside computing. Never reject a topic because it is absent from the catalog.
 - tutor: the student asks how an algorithm works on specific data (the visualizer context, or the algorithm Solve just recommended). It explains steps using real step data.
 - code_review: the student submitted C code (with the assignment question). It statically reviews the code. It never runs it.
 - coach: the student asks what to study next or for a study plan; or asks about their own calendar: what to do today or this week, pending reviews, their exams and deadlines, their progress; or asks to add or remove an important date (exam, assignment, interview) or to mark a review done. It plans with spaced reviews around their exams and answers from their calendar.
@@ -160,6 +161,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
     const code = attachments.code ? { question: attachments.question || message, code: attachments.code } : splitCode(message)
     state = { messages: [], handoffs: [], asked: 0, pending: null, lastSolve: offer ? { algorithmId: offer.algorithmId, name: offer.name, input: offer.input } : null, followUp: offer ? 'explain' : null, retrieved: null, turns: Array.isArray(recent?.turns) ? recent.turns : [], results: {}, studentTexts: [offer ? `${message} (yes: explain step by step how ${offer.name} works on my data)` : message], attachments: { ...attachments, ...(code ? { code: code.code, question: code.question } : {}) } }
     const notes = []
+    if (state.turns.length) notes.push(delimit('student_data', JSON.stringify(state.turns.slice(-4))))
     if (state.attachments.code) notes.push(`Attachment: C code (${String(state.attachments.code).split('\n').length} lines) with the assignment question.`)
     if (state.attachments.algoId) notes.push(`Visualizer context: algorithm ${state.attachments.algoId}, step ${Number(state.attachments.stepIndex || 0) + 1}.`)
     state.messages.push({ role: 'user', content: [delimit('student_message', code ? code.question : message), ...notes].join('\n') })
@@ -304,8 +306,28 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   let answerSources = []
   let answerSource = 'agent'
 
+  // Route explicit lessons directly so a supervisor cannot decline before consulting Solve.
+  const lessonRequest = !state.pending && !state.handoffs.length && !state.attachments.code && !state.attachments.algoId &&
+    !calendarIntent && !studySupport && !offer && !PLAN_REQUEST.test(message) &&
+    learningRequest(message) && (localLesson(message) || /\b(?:learn|teach me|understand)\b/i.test(message))
+  if (lessonRequest) {
+    const args = { agent: 'solve', task: 'Explain the topic with a worked example.' }
+    state.messages.push({ role: 'assistant', content: '', toolCalls: [{ id: 'lesson', name: 'handoff_to', args }] })
+    const result = await handoff('solve', args.task, 'lesson')
+    if (state.pending?.type === 'clarify') return pause('clarify', { questions: result.questions })
+    state.messages.push({ role: 'tool', name: 'handoff_to', toolCallId: 'lesson', content: JSON.stringify(result) })
+    await retrieve(message)
+    trace.push(T.decision('supervisor', 'Retrieved context for this lesson', { method: state.retrieved.method }))
+  }
+
   // ------------------------------------------------ the decision loop
   let answer = null
+  if (lessonRequest && state.results.solve?.status === 'answer') {
+    const composed = composedPersonal()
+    answer = composed.text
+    answerSources = composed.used
+    answerSource = 'rules'
+  }
   for (let turn = 1; turn <= spec.budgets.maxTurns && answer === null; turn++) {
     const lastResult = state.handoffs.length ? state.results[state.handoffs.at(-1).agent] : null
     const res = await ctx.llm.chat({

@@ -7,18 +7,18 @@ const familyList = () =>
     .map(([id, f]) => `- ${id}: ${f.label}. Constraint keys: ${f.fields.map((x) => `${x.key} (${x.type}: ${x.label})`).join('; ')}`)
     .join('\n')
 
-export const ROUTER_SYSTEM = `You are the router of an algorithms-learning assistant for students (DSA / design and analysis of algorithms only).
+export const ROUTER_SYSTEM = `You are the router of a general learning assistant for students.
 Classify the student's latest message:
 - "problem": they describe a task or real-world situation that needs an algorithm (routes, scheduling, packing, sorting, searching, ordering tasks, comparing strings, coins…), or ask to visualize an algorithm on their data.
-- "concept_question": a general question about algorithms/data structures (e.g. "difference between BFS and DFS?").
-- "off_topic": anything else (other subjects, operating systems, chit-chat, homework in other fields, harmful requests).
+- "concept_question": a request to understand a concept, process, or method in ANY subject, including statistics, programming, science and computing. Default to a lesson only. Set computational=true ONLY if the student asks about a specific named algorithm or numerical procedure that takes explicit data and computes a reproducible result. Supply its canonical name in method and a tiny input and expected output as a workedExample. Never turn an explanatory topic, natural phenomenon, comparison or broad subject into a simulation. For "how do clouds form" computational=false. For "teach me binary search" computational=true, method="Binary search", workedExample="[2,4,7], target 4 returns index 1".
+- "off_topic": non-learning requests, harmful instructions or unrelated chores.
 Call the route tool exactly once.
 ${DATA_RULE}`
 
 export const ROUTE_TOOL = {
   name: 'route',
   description: 'Report the classification.',
-  parameters: { type: 'object', required: ['kind', 'reason'], properties: { kind: { type: 'string', enum: ['problem', 'concept_question', 'off_topic'] }, reason: { type: 'string' } } },
+  parameters: { type: 'object', required: ['kind', 'reason'], properties: { kind: { type: 'string', enum: ['problem', 'concept_question', 'off_topic'] }, computational: { type: 'boolean' }, method: { type: 'string', maxLength: 80 }, workedExample: { type: 'string', maxLength: 250 }, reason: { type: 'string' } } },
 }
 
 export const ANALYZER_SYSTEM = () => `You are the analyzer of an algorithms tutor. Read the student's problem (and any answers they gave to earlier questions) and extract structured constraints. Do NOT pick an algorithm.
@@ -87,7 +87,7 @@ export const EXPLAINER_TOOL = {
   parameters: { type: 'object', required: ['because', 'inYourWords'], properties: { because: { type: 'string' }, inYourWords: { type: 'string' }, personalNote: { type: 'string' } } },
 }
 
-export const CONCEPT_SYSTEM = `You are a friendly DSA tutor. Answer the student's conceptual question about data structures or algorithms in under 150 words, with one tiny example. Mention that they can open Learn mode to watch the algorithm step by step. Only discuss DSA/DAA topics.
+export const CONCEPT_SYSTEM = `You teach across subjects. Start with an intuitive explanation and work through one small example, in under 150 words. Adapt to the student's level. Never restrict learning to the catalog. Use the reference when supplied. Be explicit about uncertainty. Never claim that an app feature or visualization exists, invent sources, or claim a calculation was executed.
 ${DATA_RULE}`
 
 export const TUTOR_SYSTEM = ({ name, code, lines, stepIndex, total, complexity }) => `You are a tutor inside a step-by-step visualizer for ${name} (${complexity}).
@@ -105,4 +105,4 @@ Rules:
 - Never guess values. Use get_step to read the exact variables at a step, find_steps to locate moments (by line key or text).
 - If the student wants to see a moment, call jump_to_step. If they ask "what if the data were …", build that input and call run_with_custom_input.
 - Answer in at most 120 words, refer to line numbers and real variable values. Be encouraging.
-- Only discuss this algorithm and related DSA concepts.`
+- Explain this method and related concepts in its subject area.`

@@ -200,9 +200,16 @@ Check the reported method before interpreting a score.
 
 ### AI-generated algorithms
 
+AI Mentor accepts learning questions across subjects. Try “teach me SQL joins” or “I want to learn linear regression”.
+For linear regression, step through the point totals and fitted line. The example accepts 2–32 integer
+pairs with coordinates from −1000 to 1000. This lesson uses one predictor. Local lessons work offline.
+For other topics a configured model can explain concepts and identify additional methods for the Builder.
+A model explanation without a local reference is labeled in chat. The Builder checks the implementation,
+not the accuracy of every sentence in the lesson.
+
 In AI Mentor or Code Review, ask for KMP string search. When the UI receives a recognised missing
 algorithm, it starts the rate-limited Builder automatically. Offline recipes cover KMP, Union-Find,
-Trie, N-Queens, maximum flow and Round Robin. Ask Mentor for a visualizer, then reply “Round Robin”
+Trie, N-Queens, maximum flow, linear regression and Round Robin. Ask Mentor for a visualizer, then reply “Round Robin”
 or try “visualize Round Robin bursts [5, 2, 1] quantum 2”. The preview opens in chat. Open the
 full player for code and editable input. All processes arrive at zero. Custom bursts stay separate
 from the catalog sample. For unfamiliar names try “visualize <name>”. These builds need a model
@@ -346,7 +353,7 @@ flowchart TD
 
 ### 4. Measured results
 
-`npm run eval` runs 128 agent cases offline and deterministically (also in CI). The same command with
+`npm run eval` runs 132 agent cases offline and deterministically (also in CI). The same command with
 `--live` runs them on real providers.
 
 | Suite | Cases | Passed | Tool calls per case | p50 latency (offline) |

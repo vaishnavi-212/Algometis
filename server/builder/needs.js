@@ -78,6 +78,7 @@ export function visualizationTarget(message, answering = false) {
     if (bursts || quantum) known.input = { bursts: bursts ? bursts[1].split(',').map(Number) : [4, 2], quantum: quantum ? Number(quantum[1]) : 2 }
   }
   if (!answering && !visual.test(text)) {
+    if (/\b(?:learn|teach|understand|explain|study)\b/i.test(text)) return null
     return known && (known.input || findStandalone(text, known.name) || /^(?:show me |build |generate |create |i want )(?:an? )?/i.test(text)) ? known : null
   }
   const candidate = text.replace(/\s+(?:vi[sz]uali[sz](?:er|ation)|animation)(?:\s+please)?$/i, '').replace(/^.*?\b(?:vi[sz]uali[sz](?:e|er|ation)|animate|animation)\s+(?:for |of |on |the )?/i, '')
