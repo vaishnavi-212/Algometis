@@ -61,7 +61,7 @@ test('CORS: preflight for allowed origins, 403 for others; POST works cross-orig
     assert.match(pre.headers['access-control-allow-headers'], /content-type/)
     const bad = await raw(app.base, { method: 'OPTIONS', path: '/api/agent/coach', headers: { ...headers, origin: 'https://evil.example' } })
     assert.equal(bad.status, 403)
-    const res = await postJson(app.base, '/api/agent/coach', { studentId: 's_corstest1', today: '2026-12-10' }, { origin: headers.origin })
+    const res = await postJson(app.base, '/api/agent/coach', { studentId: 's_corstest1', today: new Date().toISOString().slice(0, 10) }, { origin: headers.origin })
     assert.equal(res.status, 200)
     assert.equal(res.headers.get('access-control-allow-origin'), headers.origin)
     assert.ok(res.headers.get('x-student-id'), 'signed id is sent and exposed to the page')

@@ -207,45 +207,7 @@ function AIStatus({ health }) {
   )
 }
 
-/** v10: the new pages' links on medium screens, where the existing nav has no room for them. */
-function NavMore({ items, page }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef(null)
-  useEffect(() => {
-    if (!open) return undefined
-    const close = (e) => {
-      if (ref.current && !ref.current.contains(e.target)) setOpen(false)
-    }
-    const esc = (e) => e.key === 'Escape' && setOpen(false)
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', esc)
-    return () => {
-      document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', esc)
-    }
-  }, [open])
-  const active = items.some(([key]) => key === page)
-  return (
-    <div className="nav-more" ref={ref}>
-      <button className={active ? 'active' : ''} onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="true">
-        More <Icon name="arrow" size={11} style={{ transform: 'rotate(90deg)' }} />
-      </button>
-      {open && (
-        <div className="appearance-pop nav-more-pop">
-          {items.map(([key, label, href]) => (
-            <a key={key} href={href} className={page === key ? 'active' : ''} onClick={() => setOpen(false)}>
-              {label}
-            </a>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 export function Navbar({ page, look, onLook, health }) {
-  const links = LINKS
-  const extra = links.slice(5) // v10 pages: inline on wide and phone screens, in "More" in between (CSS)
   return (
     <header className="nav">
       <div className="nav-in">
@@ -254,12 +216,11 @@ export function Navbar({ page, look, onLook, health }) {
           AlgoMetis
         </a>
         <nav className="nav-links">
-          {links.map(([key, label, href], i) => (
-            <a key={key} href={href} className={`${page === key ? 'active' : ''}${i >= 5 ? ' v10' : ''}`.trim() || undefined}>
+          {LINKS.map(([key, label, href]) => (
+            <a key={key} href={href} className={page === key ? 'active' : undefined}>
               {label}
             </a>
           ))}
-          {extra.length > 0 && <NavMore items={extra} page={page} />}
         </nav>
         <span className="spacer" />
         <Search />

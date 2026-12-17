@@ -56,7 +56,11 @@ export function builtinNamed(text) {
 
 /** The verified built-in algorithm closest to a request (word overlap with name and description). */
 export function closestBuiltin(text) {
+  // Only suggest a related technique. A shared filler word is not a match.
+  if (/\b(sudoku|backtracking)\b/i.test(text)) return { id: 'dfs', name: ALGORITHMS.dfs.name }
+  if (/\b(segment tree|interval search)\b/i.test(text)) return { id: 'binary_search', name: ALGORITHMS.binary_search.name }
   const w = words(text)
+  for (const word of 'the and for with this that from algorithm how want learn teach about show example build using please visualize'.split(' ')) w.delete(word)
   let best = null
   for (const [id, a] of Object.entries(ALGORITHMS)) {
     const aw = words(`${a.name} ${a.whenToUse} ${a.category}`)
@@ -64,5 +68,34 @@ export function closestBuiltin(text) {
     for (const x of w) if (aw.has(x)) score++
     if (!best || score > best.score) best = { id, name: a.name, score }
   }
-  return best && best.score > 0 ? { id: best.id, name: best.name } : { id: 'bfs', name: ALGORITHMS.bfs.name }
+  return best && best.score > 0 ? { id: best.id, name: best.name } : null
+}
+
+// Keep the intent across a clarification even if the next message is just a name.
+export function visualizationTarget(message, answering = false) {
+  const text = message.trim().replace(/[?.!]+$/, '')
+  const visual = /\b(?:vi[sz]uali[sz](?:e|er|ation)|animate|animation)\b/i
+  const known = identifyNeed(text)
+  if (known?.name === 'Round Robin') {
+    const bursts = text.match(/\bbursts?(?: times?)?\s*[:=]?\s*\[?\s*(\d+(?:\s*,\s*\d+)*)/i)
+    const quantum = text.match(/\bquantum\s*(?:of|is|:|=)?\s*(\d+)/i)
+    if (bursts || quantum) known.input = { bursts: bursts ? bursts[1].split(',').map(Number) : [4, 2], quantum: quantum ? Number(quantum[1]) : 2 }
+  }
+  if (!answering && !visual.test(text)) {
+    if (/\b(?:learn|teach|understand|explain|study)\b/i.test(text)) return null
+    return known && (known.input || findStandalone(text, known.name) || /^(?:show me |build |generate |create |i want )(?:an? )?/i.test(text)) ? known : null
+  }
+  const candidate = text.replace(/\s+(?:vi[sz]uali[sz](?:er|ation)|animation)(?:\s+please)?$/i, '').replace(/^.*?\b(?:vi[sz]uali[sz](?:e|er|ation)|animate|animation)\s+(?:for |of |on |the )?/i, '')
+    .replace(visual, '').replace(/^(?:please |show me |give me |can i get |an? |the )+/i, '')
+    .replace(/\s+(?:please|as an? example|with .*)$/i, '').trim()
+  const builtin = builtinNamed(candidate)
+  if (builtin) return { builtin }
+  if (known) return known
+  if (!candidate || /^(?:a|an|the|can i get|show me|please)$/i.test(candidate) || /^(?:as )?(?:an? )?(?:example|algo(?:rithm)?|sorting|something|one)$/i.test(candidate)) return {}
+  return /^[a-z][a-z0-9 '+*-]{0,69}$/i.test(candidate) && candidate.split(/ +/).length <= 6 ? { name: candidate } : null
+}
+
+function findStandalone(text, name) {
+  return name.toLowerCase() === text.toLowerCase() || RECIPES.some(r =>
+    r.spec.name === name && (r.spec.aliases.some(a => a.toLowerCase() === text.toLowerCase()) || text.match(r.match)?.[0] === text))
 }

@@ -32,7 +32,7 @@ export async function runSolve(task, ctx) {
   const r = await runSolveGraph(task, ctx)
   // v13: a story that needs an algorithm outside the 22 built-ins gets the generated one, or an offer to build it
   if (r && r.status !== 'clarify' && typeof task.message === 'string') {
-    const suggestion = await buildSuggestion(task.message, task.studentId || 'anonymous').catch(() => null)
+    const suggestion = await buildSuggestion(task.message, task.studentId || 'anonymous', r.method ? { name: r.method } : null).catch(() => null)
     if (!suggestion) return r
     if (r.status === 'refused' || r.status === 'unmatched') {
       // it is an algorithms question after all: say so instead of the off-topic or unmatched reply
@@ -168,7 +168,7 @@ export const AGENTS = {
     memory: { shortTerm: 'Tool results of this run.', longTerm: 'profile.plan (with revision number), profile.reviews (spaced-repetition due dates), profile.prefs (goal, level, focus, study days and hours), profile.events (important dates), profile.done (sessions done), quiz history, studied topics, struggles, code-review mistakes.' },
     verifier: 'Plan mode: save_plan is checked in code (catalog ids, no duplicates, 1-6 items, prerequisites before dependants, reviews only of topics already met); one more try, then the rule-based plan. Ask mode: answer_student is checked in code (every date must come from a tool result; nothing may be claimed as added, removed or marked unless a tool did it); one more try, then an answer composed from the calendar.',
     offline: 'Deterministic plan (due reviews, exam topics, weak quiz topics, struggles, then ready topics at the student’s level and focus) and, in ask mode, rule-based intents (today, week, reviews, next exam, progress, add/remove a date, review done) over the same tools.',
-    run: (task, ctx) => (task.question ? runCoachAsk({ question: task.question, today: task.today || ctx.today }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId }) : runCoach({ goal: task.goal, today: task.today || ctx.today }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId })),
+    run: (task, ctx) => (task.question ? runCoachAsk({ question: task.question, pending: task.pending, today: task.today || ctx.today }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId }) : runCoach({ goal: task.goal, today: task.today || ctx.today }, { llm: ctx.llm, store: ctx.store, studentId: ctx.studentId })),
   }),
   quiz: defineAgent({
     id: 'quiz',

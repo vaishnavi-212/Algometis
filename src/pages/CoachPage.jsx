@@ -27,6 +27,7 @@ const shortDay = (day) => longDay(day).replace(/^(\w{3})\w*, (\d+) (\w{3})\w*$/,
 export function CoachPage() {
   const [goal, setGoal] = useState('')
   const [data, setData] = useState(null) // { name, plan, progress, calendar }
+  const [focusDate, setFocusDate] = useState(null)
   const [month, setMonth] = useState(null)
   const [run, setRun] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -39,6 +40,7 @@ export function CoachPage() {
       api
         .calendar(m || undefined)
         .then((r) => {
+          setError('')
           setData(r)
           return r
         })
@@ -99,6 +101,24 @@ export function CoachPage() {
   const todaySessions = cal?.pending.sessionsToday || []
   const next = cal?.nextEvent
 
+  const calendar = cal ? (
+      <CalendarCard
+        cal={cal}
+        focusDate={focusDate}
+        month={month}
+        busy={saving}
+        icsUrl={api.icsUrl()}
+        onMonth={(m) => {
+          setMonth(m)
+          load(m)
+        }}
+        onSession={(id, done) => act(() => api.sessionDone(id, done), done ? 'Nice! Session done.' : null)}
+        onReview={(algo, action) => act(() => api.reviewAction(algo, action), action === 'done' ? `${nameOf(algo)} reviewed.` : `${nameOf(algo)} moved to tomorrow.`)}
+        onSaveEvent={(ev, id) => act(() => api.saveEvent(ev, id), id ? 'Important date updated.' : `Added “${ev.title}” to your calendar.`)}
+        onRemoveEvent={(id) => act(() => api.removeEvent(id), 'Important date removed.')}
+      />
+  ) : error ? null : <p role="status">Loading your calendar…</p>
+
   return (
     <div className="stack">
       <div className="page-head">
@@ -106,8 +126,13 @@ export function CoachPage() {
           <span className="eyebrow">Coach agent</span>
           <h1>{name ? `${name}’s learning plan` : 'Your learning plan'}</h1>
           <p className="page-sub">The Coach reads what you studied and how your quizzes went, checks prerequisites, and plans your next topics with spaced reviews. It revises the plan as your results change, and fits it around your exams and study days.</p>
+          <div className="row">
+            <button className="btn sm" onClick={() => document.querySelector('.ask-coach textarea')?.focus()}>Ask your Coach</button>
+            <button className="btn sm" onClick={() => document.querySelector('.cal-card')?.scrollIntoView({ block: 'center' })} disabled={!cal}>View calendar</button>
+          </div>
         </div>
       </div>
+      {error && <div className="banner warn" role="alert">{error}</div>}
 
       {cal && (
         <div className="card coach-today">
@@ -155,6 +180,35 @@ export function CoachPage() {
         </div>
       )}
 
+      <div className="coach-grid coach-bottom">
+        <AskCoach name={name} onChanged={(day, reveal) => {
+          if (!day) return load()
+          const target = day.slice(0, 7)
+          setMonth(target)
+          setFocusDate({ day })
+          if (reveal) document.querySelector('.cal-card')?.scrollIntoView({ block: 'center' })
+          return load(target)
+        }} />
+        {cal && (
+          <ProfileCard
+            name={name}
+            prefs={cal.prefs}
+            progress={data.progress}
+            busy={saving}
+            onSave={async (prefs) => {
+              const ok = await act(() => api.savePrefs(prefs), 'Profile saved. Press “Revise my plan” to update your plan.')
+              if (ok) {
+                setPreferredCodeLang(prefs.language)
+                await load()
+              }
+              return !!ok
+            }}
+          />
+        )}
+      </div>
+
+      {calendar}
+
       <div className="card pad stack">
         <label className="kicker" htmlFor="coach-goal">
           Your goal (optional)
@@ -181,7 +235,7 @@ export function CoachPage() {
           ))}
         </div>
       </div>
-      {error && <div className="banner warn">{error}</div>}
+
       {notice && (
         <div className="banner ok" role="status">
           {notice}
@@ -318,41 +372,6 @@ export function CoachPage() {
             </div>
           )}
         </div>
-      </div>
-
-      <CalendarCard
-        cal={cal}
-        month={month}
-        busy={saving}
-        icsUrl={api.icsUrl()}
-        onMonth={(m) => {
-          setMonth(m)
-          load(m)
-        }}
-        onSession={(id, done) => act(() => api.sessionDone(id, done), done ? 'Nice! Session done.' : null)}
-        onReview={(algo, action) => act(() => api.reviewAction(algo, action), action === 'done' ? `${nameOf(algo)} reviewed.` : `${nameOf(algo)} moved to tomorrow.`)}
-        onSaveEvent={(ev, id) => act(() => api.saveEvent(ev, id), id ? 'Important date updated.' : `Added “${ev.title}” to your calendar.`)}
-        onRemoveEvent={(id) => act(() => api.removeEvent(id), 'Important date removed.')}
-      />
-
-      <div className="coach-grid coach-bottom">
-        <AskCoach name={name} onChanged={() => load()} />
-        {cal && (
-          <ProfileCard
-            name={name}
-            prefs={cal.prefs}
-            progress={data.progress}
-            busy={saving}
-            onSave={async (prefs) => {
-              const ok = await act(() => api.savePrefs(prefs), 'Profile saved. Press “Revise my plan” to update your plan.')
-              if (ok) {
-                setPreferredCodeLang(prefs.language)
-                await load()
-              }
-              return !!ok
-            }}
-          />
-        )}
       </div>
 
       {run?.trace && (

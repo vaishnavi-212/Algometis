@@ -32,8 +32,9 @@ export function AskCoach({ name, onChanged }) {
       // v13: the same thread for the whole chat, so the Coach remembers the last few turns
       setThreadId(r.threadId || threadId)
       const agents = (r.handoffs || []).map((h) => WHO[h.agent] || h.agent)
-      setMessages((xs) => [...xs, { me: false, text: r.message || 'Done.', who: agents.length ? agents.join(' → ') : 'Coach', algo: r.recommendation?.algorithmId || null, sources: r.sources || [] }])
-      if ((r.results?.coach?.wrote || []).length) onChanged?.()
+      const coach = r.results?.coach
+      setMessages((xs) => [...xs, { me: false, eventDate: coach?.eventDate, text: r.message || 'Done.', who: agents.length ? agents.join(' → ') : 'Coach', algo: r.recommendation?.algorithmId || null, sources: r.sources || [] }])
+      if (coach?.wrote?.length || coach?.eventDate) onChanged?.(coach.eventDate)
     } catch (e) {
       setMessages((xs) => [...xs, { me: false, text: `Sorry, that did not work: ${e.message}`, who: 'Coach' }])
     } finally {
@@ -55,7 +56,7 @@ export function AskCoach({ name, onChanged }) {
         {!messages.length && (
           <div className="bubble agent">
             <span className="who">Coach</span>
-            {`Hi${name ? ` ${name}` : ''}! Ask me what to study today, what is pending, or tell me about an exam (“add my OS exam on 22 Dec”) and I will plan revision before it.`}
+            {`Hi${name ? ` ${name}` : ''}! Ask me what to study today, what is pending, or tell me “I have exams on 4th Jan”. I’ll add the date and ask what you’d like to revise.`}
           </div>
         )}
         {messages.map((m, i) => (
@@ -63,6 +64,7 @@ export function AskCoach({ name, onChanged }) {
             {!m.me && <span className="who">{m.who}</span>}
             {m.text}
             {!m.me && <Sources items={m.sources} />}
+            {m.eventDate && <div><button className="btn sm" onClick={() => onChanged?.(m.eventDate, true)}>View in calendar</button></div>}
             {m.algo && (
               <div style={{ marginTop: 8 }}>
                 <a className="btn sm" href={`#/visualize/${m.algo}`}>

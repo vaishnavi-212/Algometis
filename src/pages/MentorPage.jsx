@@ -38,10 +38,8 @@ export function SolvePage({ store, setStore, health }) {
     const m = (msg ?? text).trim()
     if (!m || busy) return
     setText('')
-    // v13: a reply to the agent's follow-up question continues the same conversation (and thread)
-    const continuing = awaiting || !!messages.at(-1)?.offer
-    const tid = continuing ? threadId : null
-    setStore((s) => ({ ...s, threadId: tid, messages: [...(continuing ? s.messages : []), { role: 'me', text: m }], result: awaiting ? s.result : null }))
+    const tid = threadId
+    setStore((s) => ({ ...s, threadId: tid, messages: [...s.messages.slice(-18), { role: 'me', text: m }], result: awaiting ? s.result : null }))
     setBusy(true)
     setLive({ items: [], current: null })
     const show = (r) => {
@@ -81,7 +79,7 @@ export function SolvePage({ store, setStore, health }) {
         <div className="card-h" style={{ paddingBottom: 12, borderBottom: '1px solid var(--border)' }}>
           <div>
             <Kicker>AI mentor</Kicker>
-            <h1 style={{ fontSize: 16, marginTop: 4 }}>Describe your problem</h1>
+            <h1 style={{ fontSize: 16, marginTop: 4 }}>What would you like to learn?</h1>
           </div>
           <span className="grow" />
           {messages.length > 0 && (
@@ -94,7 +92,7 @@ export function SolvePage({ store, setStore, health }) {
           {messages.length === 0 && (
             <>
               <p className="muted tiny" style={{ margin: 0 }}>
-                Tell me a real-world situation in plain words, with your own names and numbers. I’ll pick the best algorithm, show you <em>why</em>, and visualize it on your data. Try one:
+                Ask me to teach a topic, work through an example or find an algorithm for your data.
               </p>
               <div className="gallery">
                 {EXAMPLES.map((ex) => (
@@ -121,7 +119,7 @@ export function SolvePage({ store, setStore, health }) {
           <div ref={logEnd} />
         </div>
         <div className="chat-input">
-          <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false" className="text" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())} placeholder={awaiting ? 'Answer the question above…' : 'e.g. fastest route between 5 places, travel time in minutes'} rows={2} />
+          <textarea data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false" className="text" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), send())} placeholder={awaiting ? 'Answer the question above…' : 'Ask about a topic, describe a problem or request a visualizer'} rows={2} />
           <button className="btn cyan" onClick={() => send()} disabled={busy || !text.trim()}>
             Send
           </button>
@@ -151,7 +149,7 @@ export function SolvePage({ store, setStore, health }) {
         {result && result.status !== 'done' && (
           <div className="card">
             <div className="card-b stack" style={{ paddingTop: 16 }}>
-              <div>{result.message}</div>
+              {result.lessonSource === 'model' && <span className="tiny muted">AI explanation · no local reference for this topic</span>}
               {result.buildSuggestion && <BuildOffer suggestion={result.buildSuggestion} request={[...messages].reverse().find((x) => x.role === 'me')?.text || ''} />}
               {result.suggestAlgorithm && (
                 <a className="btn sm" href={`#/visualize/${result.suggestAlgorithm}`} style={{ alignSelf: 'flex-start' }}>

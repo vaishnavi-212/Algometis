@@ -15,7 +15,34 @@ function safeSet(key, value) {
   }
 }
 
+const TEST_ID = 'algometis.testStudentId'
+function testId() {
+  try { return sessionStorage.getItem(TEST_ID) } catch { return null }
+}
+
+export function switchTestProfile(enabled) {
+  try {
+    if (enabled) sessionStorage.setItem(TEST_ID, `s_${crypto.randomUUID()}`)
+    else sessionStorage.removeItem(TEST_ID)
+    window.location.reload()
+  } catch {
+    window.alert('Allow session storage to switch profiles in this tab.')
+  }
+}
+
+export const testingProfile = () => !!testId()
+
+function studentError(status, message) {
+  if (status === 403 && message === 'invalid student id signature') {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('algometis:invalid-student'))
+    return 'This server cannot verify your saved student ID. Your original profile has been kept.'
+  }
+  return message
+}
+
 export function getStudentId() {
+  const temporary = testId()
+  if (temporary) return temporary
   let id = safeGet('algometis.studentId')
   if (!id) {
     id = `s_${Math.random().toString(36).slice(2, 10)}`
@@ -59,7 +86,9 @@ function keepSignedId(res) {
   const signed = res.headers.get('x-student-id')
   if (signed && /^[A-Za-z0-9_-]{1,64}$/.test(signed) && signed !== memId) {
     memId = signed
-    safeSet('algometis.studentId', signed)
+    if (testingProfile()) {
+      try { sessionStorage.setItem(TEST_ID, signed) } catch { /* use the in-memory ID */ }
+    } else safeSet('algometis.studentId', signed)
   }
 }
 
@@ -74,7 +103,7 @@ async function request(method, url, body, extraHeaders) {
     json = { error: `HTTP ${res.status}` }
   }
   if (!res.ok) {
-    const err = new Error(json.error || `HTTP ${res.status}`)
+    const err = new Error(studentError(res.status, json.error || `HTTP ${res.status}`))
     err.status = res.status
     throw err
   }
@@ -95,7 +124,7 @@ export async function streamAgent(body, onEvent, { signal } = {}) {
     } catch {
       /* not JSON */
     }
-    const err = new Error(msg)
+    const err = new Error(studentError(res.status, msg))
     err.status = res.status
     throw err
   }

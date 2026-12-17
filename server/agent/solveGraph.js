@@ -9,6 +9,8 @@
 //                                                                     └─────────────────────┘ still bad ► repair → explainer
 
 import { StateGraph, START, END, interrupt, MemoryCheckpointer } from './graphEngine.js'
+import { localLesson } from './learning.js'
+import { builtinNamed } from '../builder/needs.js'
 import { T } from './trace.js'
 import { runToolLoop } from './toolLoop.js'
 import { EXECUTOR_TOOLS, executorHandlers } from './tools.js'
@@ -66,6 +68,9 @@ async function memoryNode(state, { store }) {
 }
 
 async function routerNode(state, { llm }) {
+  if (localLesson(state.latest)) {
+    return { route: { kind: 'concept_question' }, trace: [T.decision('router', 'Found a local teaching reference', 'Concept question')] }
+  }
   const res = await llm.chat({ system: ROUTER_SYSTEM, messages: [{ role: 'user', content: delimit('student_message', state.latest) }], tools: [ROUTE_TOOL], toolChoice: { name: 'route' }, purpose: 'router', hint: { latest: state.latest } })
   const args = res.toolCalls?.[0]?.args
   const route = args && ['problem', 'concept_question', 'off_topic'].includes(args.kind) ? args : { kind: 'problem', reason: 'Router gave no valid classification; defaulting to "problem".' }
@@ -74,16 +79,30 @@ async function routerNode(state, { llm }) {
 
 async function refuseNode() {
   return {
-    response: { status: 'refused', message: 'I can only help with data structures and algorithms (DSA / DAA): searching, sorting, graphs, greedy and dynamic programming. Try describing a real-world task, like "fastest delivery route between 5 places" or "order my courses by prerequisites".' },
-    trace: [T.decision('refuse', 'Out of scope: politely refused', 'Guardrail: this assistant only covers DSA/DAA topics.')],
+    response: { status: 'refused', message: 'What would you like to understand or practice? Tell me the topic and where you got stuck.' },
+    trace: [T.decision('refuse', 'Out of scope: politely refused', 'The router did not identify a supported learning task.')],
   }
 }
 
 async function conceptNode(state, { llm }) {
   const lower = state.latest.toLowerCase()
-  const hit = Object.entries(ALGORITHMS).find(([id, a]) => lower.includes(a.name.toLowerCase().split(' (')[0].replace(/'s algorithm/, '').toLowerCase()) || lower.includes(id.replace(/_/g, ' ')))
-  const res = await llm.chat({ system: CONCEPT_SYSTEM, messages: [{ role: 'user', content: delimit('student_question', state.latest) }], purpose: 'concept', hint: { mentioned: hit ? { id: hit[0], name: hit[1].name, whenToUse: hit[1].whenToUse } : null } })
-  return { response: { status: 'answer', message: res.text, suggestAlgorithm: hit ? hit[0] : null }, trace: [T.llm('concept', 'Answered a concept question', res.text)] }
+  const words = s => ' ' + s.replace(/[^a-z0-9*]+/g, ' ').trim() + ' '
+  const subject = words(lower)
+  const hit = Object.entries(ALGORITHMS).find(([id, a]) => subject.includes(words(a.name.toLowerCase().split(' (')[0].replace(/'s algorithm/, ''))) || subject.includes(words(id)))
+  const lesson = localLesson(state.latest)
+  const { computational, workedExample } = state.route
+  const concrete = computational === true && typeof workedExample === 'string' && workedExample.trim().length >= 5
+  const method = lesson?.method || (concrete && state.route.method)
+  const name = typeof method === 'string' && /^[\p{L}\d][\p{L}\d .’'()+–-]{1,79}$/u.test(method) ? method.trim() : null
+  const builtin = name && builtinNamed(name)
+  const reference = lesson?.text || hit?.[1].whenToUse
+  const res = await llm.chat({
+    system: CONCEPT_SYSTEM + (reference ? '\nReference: ' + reference : ''),
+    messages: [{ role: 'user', content: delimit('student_question', state.latest) }],
+    purpose: 'concept',
+    hint: { lesson: lesson?.text, mentioned: hit ? { id: hit[0], name: hit[1].name, whenToUse: hit[1].whenToUse } : null },
+  })
+  return { response: { status: 'answer', message: res.text, suggestAlgorithm: builtin || hit?.[0] || null, method: builtin || hit ? null : name, lessonSource: lesson ? 'local' : hit ? 'catalog' : res.isMock ? 'offline' : 'model' }, trace: [T.llm('concept', 'Answered a concept question', res.text)] }
 }
 
 function sanitizeAnalysis(args) {

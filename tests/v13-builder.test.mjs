@@ -131,7 +131,8 @@ test('the report verifier rejects claims the tools did not establish', () => {
 })
 
 test('routes: build, list, fetch, run, and admin approval', async () => {
-  const app = await startApp({})
+  const app = await startApp({ env: { ADMIN_TOKEN: 'review-test' } })
+  const headers = { authorization: 'Bearer review-test' }
   try {
     const sid = 'route_student'
     let r = await postJson(app.base, '/api/agent/build-algorithm', { request: 'union find for friend groups', studentId: sid })
@@ -164,11 +165,10 @@ test('routes: build, list, fetch, run, and admin approval', async () => {
     r = await postJson(app.base, '/api/algorithms/need', { text: 'use Ford-Fulkerson to get maximum flow' })
     assert.ok((await r.json()).need)
 
-    // admin review: local clients are admins when ADMIN_TOKEN is unset
-    const list = await (await fetch(`${app.base}/api/admin/generated`)).json()
+    const list = await (await fetch(`${app.base}/api/admin/generated`, { headers })).json()
     assert.equal(list.algorithms[0].status, 'pending')
     assert.ok(list.algorithms[0].source.includes('function run'))
-    r = await postJson(app.base, `/api/admin/generated/${id}/approve`, { note: 'checked' })
+    r = await postJson(app.base, `/api/admin/generated/${id}/approve`, { note: 'checked' }, headers)
     assert.equal((await r.json()).status, 'approved')
     const everyone = await (await fetch(`${app.base}/api/algorithms`)).json()
     assert.ok(everyone.algorithms.some((a) => a.id === id && a.generated.reviewed))
@@ -244,4 +244,115 @@ test('Tutor, Quiz, Coach and Solve use approved generated algorithms through the
   const solve = (await run('solve', { message: 'How do I place 8 queens on a chess board with n queens backtracking?', threadId: 'th1', studentId: 'stu_x' }, { llm: mockLLM(), store })).result
   if (solve.status !== 'done' && solve.status !== 'clarify') assert.equal(solve.buildSuggestion?.algorithm?.id, id)
   configureCatalog({})
+})
+
+test('concurrent submissions deduplicate and a failed approval stays private', async () => {
+  const collection = createMemoryCollection()
+  const store = createGeneratedStore({ collection })
+  const add = studentId => store.addVerified({ spec: RECIPES[0].spec, studentId })
+  const [a, b] = await Promise.all([add('owner'), add('other')])
+  assert.equal(b.duplicate, true)
+  assert.equal((await store.all()).length, 1)
+  collection.put = async () => { throw new Error('write failed') }
+  await assert.rejects(store.setStatus(a.record.id, 'approved'), /write failed/)
+  assert.equal(await store.getVisible(a.record.id, 'other'), null)
+})
+
+test('admin approval fails closed even on localhost without a token', async t => {
+  const app = await startApp({ env: { ADMIN_TOKEN: '' } })
+  t.after(app.close)
+  assert.equal((await postJson(app.base, '/api/admin/generated/kmp_search/approve', {})).status, 403)
+})
+
+test('Mentor keeps visualizer intent across replies and reuses a verified Round Robin timeline', async () => {
+  const generated = fresh()
+  configureCatalog({ generated, sandbox })
+  await refreshCatalog()
+  const ask = async message => (await runAgent('supervisor', { threadId: 'rr-request', message }, { llm: mockLLM(), studentId: 'stu_a' })).result
+  assert.equal((await ask('can i get a vizualizer as a example')).status, 'ask')
+  const reply = await ask('round robin')
+  assert.equal(reply.buildSuggestion.name, 'Round Robin')
+  assert.equal(reply.buildSuggestion.canBuild, true)
+  const built = await build(reply.buildSuggestion.request, { generated })
+  assert.equal(built.algorithm.id, 'round_robin')
+  const saved = await ask('visualize Round Robin bursts [5, 2, 1] quantum 2')
+  assert.equal(saved.buildSuggestion.algorithm.id, 'round_robin')
+  const run = input => runAlgorithm('round_robin', input, { studentId: 'stu_a' })
+  assert.deepEqual((await run(saved.buildSuggestion.input)).result.answer, [8, 4, 5])
+  const sample = await run({ bursts: [4, 2], quantum: 2 })
+  assert.deepEqual(sample.steps.at(-1).view.activities.map(a => [a.name, a.start, a.end]), [['A #1', 0, 2], ['B #2', 2, 4], ['A #3', 4, 6]])
+  assert.equal((await run({ bursts: [4], quantum: 0 })).ok, false)
+  assert.equal((await ask('visualize binary search')).suggestAlgorithm, 'binary_search')
+  assert.equal((await ask('can i get a visualizer?')).status, 'ask')
+  assert.equal((await ask('shell sort')).buildSuggestion.name, 'shell sort')
+  assert.equal((await ask('visualize shell sort')).buildSuggestion.name, 'shell sort')
+})
+
+test('regression handles negative slopes, noisy inputs and identical predictors', async () => {
+  const generated = fresh()
+  configureCatalog({ generated, sandbox })
+  await refreshCatalog()
+  const built = await build('simple linear regression', { generated })
+  assert.equal(built.status, 'verified')
+  const fit = async points => (await runAlgorithm('linear_regression', { points }, { studentId: 'stu_a' })).result.answer
+  assert.deepEqual(await fit([[-1,3],[2,-3]]), [-2,1])
+  assert.deepEqual(await fit([[0,1],[1,4],[2,3]]), [1,5/3])
+  assert.equal(await fit([[2,4],[2,5]]), 'No unique slope')
+  const sample = await runAlgorithm('linear_regression', { points: [[1,3],[2,5],[3,7]] }, { studentId: 'stu_a' })
+  assert.equal(sample.steps[0].view.plot.count, 1)
+  assert.deepEqual(sample.steps.at(-1).view.plot.fit, [2,1])
+})
+
+test('logistic regression trains a changing probability curve and validates labels', async () => {
+  const generated = fresh()
+  configureCatalog({ generated, sandbox })
+  await refreshCatalog()
+  const r = await build('I want to learn logistic regression', { generated })
+  assert.equal(r.status, 'verified')
+  assert.equal(r.algorithm.id, 'logistic_regression')
+  const run = points => runAlgorithm(r.algorithm.id, { points }, { studentId: 'stu_a' })
+  const sample = await run([{ x: -1, y: 0 }, { x: 1, y: 1 }])
+  assert.deepEqual(sample.steps[0].view.plot.sigmoid, [0, 0])
+  assert.deepEqual(sample.steps.at(-1).view.plot.sigmoid, sample.result.answer)
+  assert.ok(sample.result.answer[0] > 0)
+  assert.equal((await run([{ x: 0, y: 2 }])).ok, false)
+})
+
+test('live writer submits drafts through the gate, repairs invalid JSON and cannot skip to a report', async () => {
+  const generated = fresh()
+  const spec = { ...RECIPES.find(r => r.spec.id === 'logistic_regression').spec, name: 'Sigmoid classifier', id: 'sigmoid_classifier' }
+  const requests = []
+  const llm = { async chat(req) {
+    requests.push(req)
+    if (requests.length === 1) return { text: 'not JSON', toolCalls: [{ name: 'report_result', args: { status: 'verified' } }] }
+    return { text: JSON.stringify(spec) }
+  } }
+  const result = await build('Sigmoid classifier', { generated, llm })
+  assert.equal(result.status, 'verified')
+  assert.equal(result.submissions, 2)
+  assert.equal(requests[0].purpose, 'builder_spec')
+  assert.match(requests[1].messages[0].content, /valid JSON/)
+  assert.deepEqual(result.toolSteps, ['check_catalog', 'get_step_format', 'submit_spec', 'submit_spec', 'report_result'])
+})
+
+test('a provider outage cannot invent an unrelated fallback or a verification run', async () => {
+  const llm = { chat: async () => ({ isMock: true, text: 'OK.' }) }
+  const r = await build('Exponential smoothing', { generated: fresh(), llm })
+  assert.equal(r.closest, null)
+  assert.equal(r.submissions, 0)
+  assert.equal(r.status, 'failed')
+  assert.match(r.message, /No draft reached verification/)
+  assert.doesNotMatch(r.message, /BFS/)
+})
+
+test('invalid live drafts exhaust exactly three attempts without saving an algorithm', async () => {
+  const generated = fresh()
+  let calls = 0
+  const llm = { async chat() { calls++; return { text: '{"source":"invalid"}' } } }
+  const r = await build('Exponential smoothing', { generated, llm })
+  assert.equal(calls, MAX_SUBMISSIONS)
+  assert.equal(r.submissions, MAX_SUBMISSIONS)
+  assert.equal(r.algorithm, null)
+  assert.equal(r.closest, null)
+  assert.match(r.message, /Spec fields/)
 })

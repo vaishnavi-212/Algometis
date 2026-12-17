@@ -11,15 +11,15 @@ import { LANGUAGES } from './languages.js'
 import { aiSignal } from './fingerprint.js'
 
 export const CRITERIA = [
-  { id: 'correctness', name: 'Functional correctness' },
-  { id: 'complexity', name: 'Complexity and performance' },
-  { id: 'memory', name: 'Memory safety and resources' },
-  { id: 'quality', name: 'Implementation quality' },
-  { id: 'numeric', name: 'Numerical stability' },
-  { id: 'contract', name: 'API contract compliance' },
-  { id: 'sandbox', name: 'Sandbox security and determinism' },
-  { id: 'integrity', name: 'Academic integrity' },
-  { id: 'diagnostics', name: 'Diagnostics and partial credit' },
+  { id: 'correctness', name: 'Functional Correctness', how: 'unit tests, boundary cases, custom checkers (accept any valid answer)' },
+  { id: 'complexity', name: 'Complexity & Runtime', how: 'scale tests, worst-case inputs, fast I/O checks' },
+  { id: 'memory', name: 'Memory & Safety', how: 'memory limits, sanitizers, recursion depth checks' },
+  { id: 'quality', name: 'Quality & Fidelity', how: 'paradigm checks, compiler/linter flags with warnings on, readability review' },
+  { id: 'numeric', name: 'Numerical Precision', how: 'epsilon comparisons, stable math formulas, inf/NaN detection' },
+  { id: 'contract', name: 'API & Object Lifetimes', how: 'test harnesses for signatures, container stress tests (insert/erase/resize during iteration)' },
+  { id: 'sandbox', name: 'Sandbox & Optimization', how: 'sandboxed runs, output stream checks, builds at several optimisation flags' },
+  { id: 'integrity', name: 'Originality & Integrity', how: 'AST similarity checks, style consistency review' },
+  { id: 'diagnostics', name: 'Partial Credit & Feedback', how: 'tiered subtasks, smallest failing example' },
 ]
 
 const POINTS = { pass: 10, warn: 6, fail: 2 }
@@ -129,10 +129,10 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
   const ran = !!execution?.ran && !execution.compileError
   const issues = [...a.issues, ...cIssues.map((i) => ({ ...i, criterion: i.kind === 'off_by_one' ? 'correctness' : 'memory', text: lineText(src, i.line) }))]
   const by = (criterion, kinds) => issues.filter((i) => i.criterion === criterion && (!kinds || kinds.includes(i.kind)))
-  const why = execution?.reason || 'Needs the external sandbox (not configured).'
+  const noSandbox = !execution || execution.configured === false || /^No sandbox/.test(execution.reason || '')
+  const why = execution?.compileError ? 'Compilation failed. No tests ran.' : execution?.reason || (noSandbox ? 'not run (no sandbox configured)' : 'This check did not complete.')
   const tier = (t) => execution?.tiers?.[t]
   const tierCheck = (name, t) => {
-    if (execution?.compileError) return check(name, 'fail', 'executed', 'high', [{ line: null, text: execution.compileError.split('\n')[0].slice(0, 160), note: 'compiler output' }], 'The program did not compile in the sandbox.')
     if (!ran || !tier(t)) return notRun(name, why)
     const x = tier(t)
     return check(name, x.passed === x.cases ? 'pass' : x.passed === 0 ? 'fail' : 'warn', 'executed', 'high', [{ line: null, text: `${x.passed}/${x.cases} ${t} tests passed`, note: 'sandbox output' }], `${x.passed} of ${x.cases} ${t}-tier tests passed.`)
@@ -170,8 +170,10 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
   const stack = by('memory', ['deep_recursion'])
   const peak = ran && Object.values(execution.tiers).some((t) => Number.isFinite(t.maxKb))
   criteria.memory = [
+    ...(['c', 'cpp'].includes(lang.id) && !['pass', 'fail'].includes(execution?.sanitizers?.status)
+      ? [notRun('Address and undefined behaviour sanitizers', execution?.sanitizers?.reason || why)] : []),
     peak ? check('Peak memory', 'pass', 'executed', 'high', [{ line: null, text: `peak ${Math.max(...Object.values(execution.tiers).map((t) => t.maxKb || 0))} KB`, note: 'sandbox measurement' }], 'Measured by the sandbox.') : notRun('Peak memory', ran ? 'The sandbox did not report memory.' : why),
-    check(L.managed ? 'Unbounded growth and unclosed resources' : 'Leaks and heap hygiene', worst(leaks), 'static', 'medium', fromIssues(src, leaks), leaks.length ? `${leaks.length} resource problem(s).` : 'Every allocation or resource found is released.'),
+    check(L.managed ? 'Unbounded growth and unclosed resources' : 'Leaks and heap hygiene', worst(leaks), 'static', 'medium', fromIssues(src, leaks), leaks.length ? `${leaks.length} resource problem(s).` : 'No resource leak pattern detected.'),
     execution?.sanitizers?.status === 'pass' || execution?.sanitizers?.status === 'fail'
       ? check(L.managed ? 'Unsafe blocks and bounds' : 'Undefined behaviour and bounds (sanitizers)', execution.sanitizers.status === 'pass' && !ub.length ? 'pass' : 'fail', 'executed', 'high', [...fromIssues(src, ub), ...execution.sanitizers.findings.map((f) => ({ line: null, text: f.report, note: f.test }))], 'AddressSanitizer and UndefinedBehaviorSanitizer runs plus static patterns.')
       : check(L.managed ? (L.concepts.unsafeBlocks ? 'Unsafe blocks and bounds' : 'Bounds safety') : 'Undefined behaviour and bounds', worst(ub), 'static', 'medium', fromIssues(src, ub), ub.length ? `${ub.length} unsafe pattern(s).` : 'No unsafe memory pattern found (sanitizer runs need the sandbox).'),
@@ -184,6 +186,11 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
   const unused = unusedVariables(src, lang.id)
   const longest = Math.max(0, ...a.functions.map((f) => f.length))
   criteria.quality = [
+    Array.isArray(execution?.warnings)
+      ? check('Compiler warning flags', execution.warnings.length ? 'warn' : 'pass', 'executed', 'medium',
+          execution.warnings.slice(0, 5).map(text => ({ text, note: 'compiler output' })),
+          `Judge0 returned ${execution.warnings.length} warnings with -Wall -Wextra -Wpedantic.`)
+      : notRun('Compiler or linter warning flags', 'Requires a successful C or C++ warning build on Judge0.'),
     paradigmCheck(paradigm, a, src),
     check('Warning cleanliness (lint-style checks)', lint.length + unused.length > 3 ? 'warn' : lint.some((i) => i.severity !== 'low') ? 'warn' : 'pass', 'static', 'medium', [...fromIssues(src, lint), ...unused.map((u) => ev(src, u.line, `${u.name} is never used`))], `${lint.length} style warning(s), ${unused.length} unused variable(s). (Static checks, not a real compiler run.)`),
     check('Modularity and readability', a.functions.length <= 1 && a.lines > 40 ? 'warn' : longest > 60 ? 'warn' : 'pass', 'static', 'medium', a.functions.slice(0, 3).map((f) => ev(src, f.line, `${f.name}(): ${f.length} lines`)), `${a.functions.length} function(s); the longest is ${longest} lines.`),
@@ -195,6 +202,8 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
   criteria.numeric = [
     usesFloat ? check('Epsilon comparisons', num(['float_eq']).length ? 'fail' : 'pass', 'static', 'medium', fromIssues(src, num(['float_eq'])), num(['float_eq']).length ? 'Floating-point values compared with ==.' : 'No exact floating-point comparison found.') : na('Epsilon comparisons', 'The program uses no floating-point values.'),
     usesFloat ? check('Catastrophic cancellation', num(['cancellation']).length ? 'warn' : 'pass', 'static', 'low', fromIssues(src, num(['cancellation'])), num(['cancellation']).length ? 'Subtraction of nearly equal products.' : 'No cancellation-prone expression found.') : na('Catastrophic cancellation', 'The program uses no floating-point values.'),
+    ...(/\b(?:nan|infinity|inf)\b/i.test(src) ? [check('Non-finite literals', 'info', 'static', 'low',
+      [ev(src, src.split('\n').findIndex(line => /\b(?:nan|infinity|inf)\b/i.test(line)) + 1)], 'Check that non-finite sentinel values cannot reach the output.')] : []),
     check('Overflow to infinity or wrap-around', num(['overflow_inf', 'mid_overflow', 'int_product', 'cast_trunc']).length ? 'warn' : 'pass', 'static', 'low', fromIssues(src, num(['overflow_inf', 'mid_overflow', 'int_product', 'cast_trunc'])), 'Looks for fast-growing expressions and narrowing casts.'),
   ]
 
@@ -204,6 +213,7 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
   const iter = by('contract', ['iter_invalidation', 'cme', 'modify_iter', 'modify_foreach'])
   const copies = by('contract', ['copy_param', 'clone_loop'])
   criteria.contract = [
+    notRun('Signature harness and container stress tests', 'The adapter tests standard input and output only.'),
     want ? check('Function signature fidelity', fn && (want.arity === null || fn.params.length === want.arity) ? 'pass' : 'fail', 'static', 'high', fn ? [ev(src, fn.line, fn.signature)] : [], fn ? (want.arity === null || fn.params.length === want.arity ? `${want.text} is implemented as asked.` : `${want.name} takes ${fn.params.length} parameter(s), the assignment asks for ${want.arity}.`) : `The assignment asks for ${want.text}, which was not found.`) : check('Function signature fidelity', 'pass', 'static', 'low', [], 'The assignment does not state a signature.'),
     L.concepts.iterators ? check('Iterator and reference invalidation', worst(iter), 'static', 'medium', fromIssues(src, iter), iter.length ? 'A collection is changed while it is iterated.' : 'No collection is changed while it is iterated.') : na('Iterator and reference invalidation', `${L.name} has no iterator invalidation in this sense.`),
     L.concepts.copyMove ? check('Copy and move semantics', worst(copies), 'static', 'medium', fromIssues(src, copies), copies.length ? 'Large values are copied where a reference or move would do.' : 'No needless copies found.') : na('Copy and move semantics', `${L.name} has no user-visible copy/move semantics.`),
@@ -214,8 +224,9 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
   const files = by('sandbox', ['file_io'])
   const nondet = by('sandbox', ['nondeterminism'])
   criteria.sandbox = [
+    ...(!['pass', 'fail'].includes(execution?.determinism?.status) ? [notRun('Repeated output comparison', why)] : []),
     check('No forbidden system calls', forbidden.length ? 'fail' : 'pass', 'static', 'high', fromIssues(src, forbidden), forbidden.length ? 'Process, shell, eval or network use.' : 'None found.'),
-    check('No file or network access', files.length ? 'warn' : 'pass', 'static', 'medium', fromIssues(src, files), files.length ? 'Reads or writes files.' : 'Reads stdin and writes stdout only.'),
+    check('No file or network access', files.length ? 'warn' : 'pass', 'static', 'medium', fromIssues(src, files), files.length ? 'Reads or writes files.' : 'No file access pattern detected.'),
     debugOutput(src, a),
     ['c', 'cpp'].includes(lang.id) ? (execution?.optimisation?.status === 'pass' || execution?.optimisation?.status === 'fail' ? check('Same behaviour at -O0 and -O2', execution.optimisation.status, 'executed', 'high', [], execution.optimisation.detail) : notRun('Same behaviour at -O0 and -O2', execution?.optimisation?.reason || why)) : na('Same behaviour at -O0 and -O2', 'Only meaningful for C and C++.'),
     execution?.determinism?.status === 'pass' || execution?.determinism?.status === 'fail' ? check('Deterministic output', execution.determinism.status === 'pass' && !nondet.length ? 'pass' : 'fail', 'executed', 'high', fromIssues(src, nondet), execution.determinism.detail) : check('Deterministic output', nondet.length ? 'warn' : 'pass', 'static', 'medium', fromIssues(src, nondet), nondet.length ? 'Uses randomness or the clock.' : 'No randomness or clock use found.'),
@@ -227,6 +238,7 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
     similarity?.unavailable
       ? check('Similarity notes', 'info', 'static', null, [], similarity.unavailable)
       : check('Similarity notes', 'info', 'static', 'medium', (similarity?.notes || []).map((n) => ({ line: n.lines?.[0] ?? null, text: n.structure, note: `structural similarity ${Math.round(n.similarity * 100)}% with an earlier submission (${n.when || 'date unknown'}), lines ${n.lines?.join('–')}` })), similarity ? (similarity.notes.length ? `${similarity.notes.length} earlier submission(s) to the same assignment in this deployment share structure with this one. Similar structure is common for standard algorithms; this is a note for a human, not a finding.` : `Compared with ${similarity.compared} earlier submission(s) to the same assignment in this deployment: no notable structural similarity.`) : 'Not checked.'),
+    check('AST similarity', 'info', 'static', null, [], 'AST comparison was not run. Similarity notes use normalised token shingles.'),
     check('AI-generation signal (weak)', 'info', 'static', 'low', [], `${ai.level === 'low' ? 'No notable signal.' : `Weak signal: ${ai.reasons.join('; ')}.`} ${ai.disclaimer}`),
   ]
 
@@ -234,23 +246,27 @@ export function buildRubric({ src, question, lang, analysis: a, cIssues = [], re
   const tiersRan = ran ? ['small', 'medium', 'large'].filter((t) => tier(t)) : []
   criteria.diagnostics = [
     ran ? check('Scores by input tier', tiersRan.every((t) => tier(t).passed === tier(t).cases) ? 'pass' : tiersRan.some((t) => tier(t).passed > 0) ? 'warn' : 'fail', 'executed', 'high', tiersRan.map((t) => ({ line: null, text: `${t}: ${tier(t).passed}/${tier(t).cases}`, note: 'sandbox' })), tiersRan.map((t) => `${t} ${Math.round((100 * tier(t).passed) / tier(t).cases)}%`).join(' · ')) : notRun('Scores by input tier', why),
-    ran ? check('Counterexample', execution.counterexample ? 'fail' : 'pass', 'executed', 'high', execution.counterexample ? [{ line: null, text: execution.counterexample.input, note: `expected ${execution.counterexample.expected}, got ${execution.counterexample.got || '(nothing)'}` }] : [], execution.counterexample ? `First failure: ${execution.counterexample.name}.` : 'No failing input found in the generated tiers.') : check('Counterexample', 'not_run', 'executed', null, correctnessIssues.slice(0, 2).map((i) => ({ line: i.line, text: i.text ?? lineText(src, i.line), note: `likely failure point (static hypothesis): ${i.message}` })), 'A concrete counterexample needs the sandbox; static likely failure points are listed instead.'),
+    ran && execution.reason && !execution.counterexample ? notRun('Counterexample', why) : ran ? check('Counterexample', execution.counterexample ? 'fail' : 'pass', 'executed', 'high', execution.counterexample ? [{ line: null, text: execution.counterexample.input, note: `expected ${execution.counterexample.expected}, got ${execution.counterexample.got || '(nothing)'}` }] : [], execution.counterexample ? `First failure: ${execution.counterexample.name}.` : 'No failing input found in the generated tiers.') : check('Counterexample', 'not_run', 'executed', null, correctnessIssues.slice(0, 2).map((i) => ({ line: i.line, text: i.text ?? lineText(src, i.line), note: `likely failure point (static hypothesis): ${i.message}` })), 'A concrete counterexample needs the sandbox; static likely failure points are listed instead.'),
   ]
 
-  return finalize(criteria, { ran, language: lang, firstClass: lang.firstClass !== false, ai })
+  return finalize(criteria, { ran, noSandbox, why, language: lang, firstClass: lang.firstClass !== false, ai })
 }
 
-function finalize(criteria, { ran, language, firstClass, ai }) {
+function finalize(criteria, { ran, noSandbox, why, language, firstClass, ai }) {
   const out = CRITERIA.map((c) => {
     const checks = criteria[c.id]
+    for (const k of checks) {
+      if (k.status === 'not_run') k.label = noSandbox ? 'not run (no sandbox configured)' : 'not run'
+      if (!firstClass && k.confidence) k.confidence = 'low'
+    }
     const scored = checks.filter((k) => POINTS[k.status] !== undefined)
     const score = c.id === 'integrity' || !scored.length ? null : Math.round((10 * scored.reduce((s, k) => s + POINTS[k.status], 0)) / scored.length) / 10
     const notRunCount = checks.filter((k) => k.status === 'not_run').length
-    const methods = [...new Set(scored.map((k) => k.method))]
+    const methods = [...new Set(checks.filter(k => k.status !== 'not_run' && k.status !== 'not_applicable').map(k => k.method))]
     const status = c.id === 'integrity' ? 'not_scored' : !scored.length ? (notRunCount ? 'not_run' : 'not_applicable') : notRunCount ? 'partial' : 'scored'
     const confs = scored.map((k) => k.confidence).filter(Boolean)
     const confidence = !confs.length ? null : confs.includes('low') ? 'low' : confs.every((x) => x === 'high') ? 'high' : 'medium'
-    return { ...c, score, max: 10, status, method: methods.length > 1 ? 'mixed' : methods[0] || (notRunCount ? 'executed' : 'static'), confidence: firstClass ? confidence : confidence && 'low', checks }
+    return { ...c, methods, score, max: 10, status, method: methods.length > 1 ? 'mixed' : methods[0] || (notRunCount ? 'executed' : 'static'), confidence: firstClass ? confidence : confidence && 'low', checks }
   })
   const scored = out.filter((c) => c.score !== null)
   const overall = scored.length ? Math.round((10 * scored.reduce((s, c) => s + c.score, 0)) / scored.length) / 10 : null
@@ -260,7 +276,8 @@ function finalize(criteria, { ran, language, firstClass, ai }) {
     executed: ran,
     overall,
     max: 10,
-    basis: ran ? 'static analysis and sandbox execution' : 'static analysis only (no sandbox configured): execution checks are "not run"',
+    reason: ran ? null : why,
+    basis: ran ? 'static analysis and sandbox execution' : noSandbox ? 'static analysis only, execution checks not run (no sandbox configured)' : 'static analysis only, execution checks not run',
     criteria: out,
     integrityAffectsScore: false,
     aiSignal: ai,

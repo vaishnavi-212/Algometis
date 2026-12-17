@@ -16,7 +16,7 @@ export const QUIZ_TOOLS = ['get_quiz_history', 'make_question', 'write_wording',
 // Coach (learning path with spaced repetition). v11: plus the student's calendar, and a second mode
 // that answers the student's own questions (it can add/remove important dates and mark reviews done).
 export const COACH_TOOLS = ['get_profile', 'search_catalog', 'get_prerequisites', 'get_quiz_history', 'get_calendar', 'schedule_review', 'save_plan']
-export const COACH_ASK_TOOLS = ['get_profile', 'get_calendar', 'add_important_date', 'remove_important_date', 'mark_review_done', 'answer_student']
+export const COACH_ASK_TOOLS = ['get_profile', 'get_calendar', 'add_important_date', 'set_exam_topics', 'remove_important_date', 'mark_review_done', 'answer_student']
 
 /** Which specialists the Supervisor may hand off to. */
 export const SPECIALISTS = ['solve', 'tutor', 'code_review', 'coach', 'quiz']

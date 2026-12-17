@@ -1,6 +1,9 @@
 {
   "description": "Real-world stories for the Solve agent. expect.status is the response status ('done', 'clarify', 'refused', 'answer', 'unmatched', v13: 'needs_algorithm' when the story needs an algorithm outside the 22 built-ins); expect.algorithm (string or list of acceptable ids) is the CORRECT answer by the catalog's own rules, not what the offline mock happens to say.",
   "cases": [
+    { "id": "learn-regression", "family": "concept", "story": "i want to learn linear regression", "expect": { "status": "answer" } },
+    { "id": "explain-sql", "family": "concept", "story": "Can you explain SQL joins?", "expect": { "status": "answer" } },
+    { "id": "learn-science", "family": "concept", "story": "Teach me photosynthesis", "expect": { "status": "answer" } },
     {
       "id": "search-unsorted",
       "family": "search",

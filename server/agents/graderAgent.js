@@ -82,7 +82,7 @@ export function composeGradeExplanation(rubric, execution) {
     parts.push(`Most to gain: ${weak.name} (${weak.score}/10)${k ? `: ${k.name.toLowerCase()}${ln ? ` (line ${ln})` : ''}. ${k.detail}` : '.'}`)
   }
   if (rubric.executed && execution?.counterexample) parts.push(`A concrete failing input is shown below (${execution.counterexample.name}).`)
-  if (!rubric.executed) parts.push('Checks that need the code to run (test tiers, timing, peak memory, the counterexample) show "not run": no sandbox is configured, so the code was only inspected.')
+  if (!rubric.executed) parts.push('Checks that need the code to run (test tiers, timing, peak memory, the counterexample) show "not run".')
   if (rubric.firstClass === false) parts.push(`${rubric.language} gets general checks only, so these scores have lower confidence.`)
   parts.push('Similarity notes and the AI signal are informational and never change the score.')
   return parts.join(' ')
@@ -121,7 +121,7 @@ export async function runGraderAgent({ question, code, language, review }, { llm
       }),
     run_tests: async () => {
       const ex = !L ? { ran: false, reason: `${lang.name} is not a first-class language, so no tests are run.`, family: null } : !executionAllowed ? { ran: false, reason: executionDeniedReason || 'Execution is not allowed for this request.', family: null } : await runTests({ sandbox, language: lang.id, source: src, algorithmId, category, sorted: /(?<!un)sorted/i.test(question) })
-      results.execution = ex
+      results.execution = { ...ex, configured: !!sandbox }
       return (results.run_tests = ex.ran ? { ran: true, compileError: ex.compileError ? ex.compileError.split('\n')[0] : null, tiers: ex.tiers, counterexample: ex.counterexample, determinism: ex.determinism?.status } : { ran: false, reason: ex.reason, ioFormat: ex.ioFormat })
     },
     similarity_check: async () => {
@@ -201,7 +201,7 @@ export async function runGraderAgent({ question, code, language, review }, { llm
   const ex = results.execution || { ran: false }
   return {
     rubric: results.rubric,
-    execution: ex.ran ? { ran: true, provider: ex.provider, family: ex.family, ioFormat: ex.ioFormat, compileError: ex.compileError || null, tiers: ex.tiers, counterexample: ex.counterexample, determinism: ex.determinism, optimisation: ex.optimisation, sanitizers: ex.sanitizers, cases: (ex.cases || []).map(({ tier, name, status, pass, timeMs, memoryKb }) => ({ tier, name, status, pass, timeMs, memoryKb })) } : { ran: false, reason: ex.reason || null, family: ex.family || null, ioFormat: ex.ioFormat || null },
+    execution: ex.ran || ex.compileError ? { ran: ex.ran, reason: ex.reason, provider: ex.provider, family: ex.family, ioFormat: ex.ioFormat, compileError: ex.compileError || null, tiers: ex.tiers, counterexample: ex.counterexample, determinism: ex.determinism, optimisation: ex.optimisation, sanitizers: ex.sanitizers, cases: (ex.cases || []).map(({ tier, name, status, pass, timeMs, memoryKb }) => ({ tier, name, status, pass, timeMs, memoryKb })) } : { ran: false, reason: ex.reason || null, family: ex.family || null, ioFormat: ex.ioFormat || null },
     similarity: results.similarity?.unavailable ? { unavailable: results.similarity.unavailable, notes: [] } : { compared: results.similarity?.compared ?? 0, notes: results.similarity?.notes || [], disclaimer: 'Structural similarity is common for standard algorithms. These are notes for a human reader, not findings.' },
     agentGrade: { explanation, explanationSource: source, verified: source === 'agent' ? true : (verified?.ok ?? null), verifierAttempts, toolSteps, turns: loop.turns, budget: budget?.snapshot?.() ?? null },
     trace,

@@ -4,6 +4,7 @@
 // It understands far fewer phrasings than a real LLM and uses sample data instead of
 // building data from your story. Set LLM_PROVIDER + LLM_API_KEY for the real thing.
 
+import { learningRequest, localLesson } from '../agent/learning.js'
 import { extractFromStory } from '../../shared/storyParser.js'
 
 const FAMILY_PATTERNS = [
@@ -157,6 +158,7 @@ function coachAskStep(hint) {
   const it = hint.intent || { intent: 'today' }
   if (!r.get_calendar) return call('get_calendar', { days: 14 })
   if (it.intent === 'progress' && !r.get_profile) return call('get_profile')
+  if (it.intent === 'exam_topics' && !r.set_exam_topics) return call('set_exam_topics')
   if (it.intent === 'add_event' && !r.add_important_date) return call('add_important_date', { title: it.title, date: it.date, type: it.type, topics: it.topics })
   if (it.intent === 'remove_event' && !r.remove_important_date && hint.removeId) return call('remove_important_date', { eventId: hint.removeId })
   if (it.intent === 'review_done' && !r.mark_review_done) return call('mark_review_done', { algorithmId: it.algorithmId })
@@ -239,9 +241,11 @@ function supervisorStep(hint) {
     if (hint.followUp === 'explain') return call('handoff_to', { agent: 'tutor', task: 'Explain step by step how the recommended algorithm works on the student’s data.' })
     if (hint.hasCode) return call('handoff_to', { agent: 'code_review', task: 'Review the attached C program against the assignment question.' })
     if (hint.algoId) return call('handoff_to', { agent: 'tutor', task: text })
+    if (hint.calendarIntent || hint.studySupport) return call('handoff_to', { agent: 'coach', task: 'Handle the student’s calendar message.' })
     if (WANTS_QUIZ.test(t)) return call('handoff_to', { agent: 'quiz', task: 'Make a short quiz for the student.' })
     if (WANTS_PLAN.test(t)) return call('handoff_to', { agent: 'coach', task: 'Plan what the student should study next.' })
     if (WANTS_COACH.test(t) || (hint.page === 'coach' && !guessFamily(t) && !DSA_TERMS.test(t))) return call('handoff_to', { agent: 'coach', task: 'Answer the student’s question about their own study calendar.' })
+    if (learningRequest(text) || localLesson(text)) return call('handoff_to', { agent: 'solve', task: 'Teach the requested concept with an example.' })
     const words = t.split(/\s+/).filter(Boolean).length
     if (!hint.asked && words < 4 && !guessFamily(t) && !DSA_TERMS.test(t)) return call('ask_student', { question: 'Could you tell me a bit more? Describe the real-world task (for example "the fastest route between 5 places"), paste your C code for a review, or ask about an algorithm.' })
     return call('handoff_to', { agent: 'solve', task: 'Find the best algorithm for the student’s problem.' })
@@ -263,9 +267,10 @@ export function createMock() {
       switch (purpose) {
         case 'router': {
           const t = (hint.latest || userText).toLowerCase()
+          if (localLesson(t) || (learningRequest(t) && !/^(?:what (?:is|are)|how do i)\b/i.test(t) && !guessFamily(t))) return call('route', { kind: 'concept_question', reason: 'The student wants to learn a topic.' })
           if (guessFamily(t)) return call('route', { kind: 'problem', reason: 'Describes a task that matches a problem pattern in the catalog.' })
           if (DSA_TERMS.test(t)) return call('route', { kind: 'concept_question', reason: 'Asks about an algorithms concept.' })
-          return call('route', { kind: 'off_topic', reason: 'Not about data structures or algorithms.' })
+          return call('route', { kind: 'off_topic', reason: 'No learning intent or problem recognized.' })
         }
         case 'analyzer':
           return call('report_constraints', analyze(hint.conversationText || userText, hint.pendingFields || []))
@@ -274,7 +279,7 @@ export function createMock() {
         case 'explainer':
           return call('write_explanation', hint.template)
         case 'concept':
-          return { text: `Good question. In offline demo mode I can't answer free-form questions, but you can open **Learn** to step through any algorithm with its code and a "why" for every step. ${hint.mentioned ? `For ${hint.mentioned.name}: ${hint.mentioned.whenToUse}` : ''}`, toolCalls: [] }
+          return { text: hint.lesson || (hint.mentioned ? `${hint.mentioned.name} helps here. ${hint.mentioned.whenToUse}` : 'I don’t have a local lesson for that topic and no model answered. Can you share a specific example or describe the step that’s confusing?'), toolCalls: [] }
         case 'tutor':
           return tutorStep(messages, hint)
         case 'supervisor':

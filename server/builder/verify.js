@@ -152,6 +152,16 @@ export async function verifySpec(spec, { sandbox, seed = 7, randomCases = 10 } =
     fits = k <= claimed + 0.6 && k >= lo
     detail = `measured growth ≈ n^${k.toFixed(2)} (steps ${stepsAt.join(' → ')} for n = ${growthSizes.join(', ')}); claimed ${spec.growth} (accepted n^${lo.toFixed(1)} … n^${(claimed + 0.6).toFixed(1)})`
   }
+  // Small runs include VM startup. Reject sustained excess time at both larger sizes,
+  // allowing for scheduling noise and the timer floor on shared hosts.
+  if (spec.growth !== '2^n') {
+    const baseMs = Math.max(2, msAt[0], msAt[1])
+    const excessive = msAt.slice(2).every((ms, i) => ms > baseMs * 4 * (growthSizes[i + 2] / growthSizes[1]) ** (claimed + 0.6))
+    if (excessive) {
+      fits = false
+      detail += ', elapsed time grew faster than the claimed bound'
+    }
+  }
   add('complexity', `Growth fits ${spec.complexity.time}`, fits, `${detail}; wall time ${msAt.join(' → ')} ms.`)
   return done({ measurements: { sizes: growthSizes, steps: stepsAt, ms: msAt }, sample: { steps: ra.steps, result: ra.value } })
 }

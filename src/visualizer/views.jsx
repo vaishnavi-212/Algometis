@@ -233,12 +233,53 @@ export function GraphView({ view, compact }) {
 }
 
 // ---------------------------------------------------------------- DP table / matrix
+// Only bounded numeric data is accepted. All SVG geometry is computed here.
+function PointPlot({ plot }) {
+  const { points, fit, count } = plot
+  const pair = p => Array.isArray(p) && p.length === 2 && p.every(n => Number.isFinite(n) && Math.abs(n) <= 1e9)
+  if (!Array.isArray(points) || !points.length || points.length > 64 || !points.every(pair)) return null
+  const sigmoid = pair(plot.sigmoid) ? plot.sigmoid : null
+  const xs = points.map(p => p[0])
+  const ys = points.map(p => p[1])
+  if (sigmoid) {
+    xs.push(-4, 4)
+    ys.push(0, 1)
+  }
+  const lo = Math.min(...xs), hi = Math.max(...xs)
+  const line = pair(fit) ? [fit[0] * lo + fit[1], fit[0] * hi + fit[1]] : null
+  const bottom = Math.min(...ys, ...(line || [])), top = Math.max(...ys, ...(line || []))
+  const x = n => lo === hi ? 230 : 56 + 348 * (n - lo) / (hi - lo)
+  const y = n => bottom === top ? 94 : 164 - 140 * (n - bottom) / (top - bottom)
+  const curve = sigmoid && Array.from({ length: 101 }, (_, i) => {
+    const u = lo + i * (hi - lo) / 100
+    return [x(u), y(1 / (1 + Math.exp(-(sigmoid[0] * u + sigmoid[1]))))].join(',')
+  }).join(' ')
+  return (
+    <svg viewBox="0 0 440 202" role="img" aria-label={curve ? 'Class labels and sigmoid probability curve' : line ? 'Data points and fitted line' : 'Data points'}>
+      <path d="M46 12 V174 H416" fill="none" stroke="var(--border-strong)" />
+      <g fill="var(--muted)" fontSize="12">
+        {[...new Set([lo, hi])].map(n => <text key={n} x={x(n)} y={191} textAnchor="middle">{n}</text>)}
+        {[...new Set([bottom, top])].map(n => <text key={n} x={40} y={y(n) + 4} textAnchor="end">{Number(n.toPrecision(4))}</text>)}
+        <text x={424} y={177}>x</text><text x={42} y={10}>y</text>
+      </g>
+      {curve && <polyline points={curve} fill="none" stroke="var(--v-found)" strokeWidth={2} />}
+      {line && <line x1={x(lo)} y1={y(line[0])} x2={x(hi)} y2={y(line[1])} stroke="var(--v-found)" strokeWidth={2} />}
+      {points.map(([a,b], i) => (
+        <circle key={i} cx={x(a)} cy={y(b)} r={5} fill="var(--cyan)" opacity={i < count ? 1 : 0.3}>
+          <title>{a}, {b}</title>
+        </circle>
+      ))}
+    </svg>
+  )
+}
+
 export function TableView({ view, compact }) {
   return (
     <div className="stack-sm">
       <div className="tiny muted" style={{ textAlign: 'center' }}>
         {view.caption}
       </div>
+      {view.plot && <PointPlot plot={view.plot} />}
       <div className="scroll-x">
         <table className="dpt" style={compact ? { fontSize: 11 } : undefined}>
           <thead>
@@ -346,7 +387,7 @@ export function TimelineView({ view }) {
         })}
         {view.lastEnd != null && <line x1={x(view.lastEnd)} x2={x(view.lastEnd)} y1={2} y2={H - 24} style={{ stroke: 'var(--v-path)', strokeWidth: 2, strokeDasharray: '5 4', transition: 'all .3s' }} />}
       </svg>
-      <Legend items={[['checking', 'var(--v-swap)'], ['picked', 'var(--v-found)'], ['skipped (overlap)', 'var(--v-pivot)'], ['room busy until', 'var(--v-path)']]} />
+      <Legend items={view.cpu ? [['CPU slice', 'var(--v-found)'], ['elapsed time', 'var(--v-path)']] : [['checking', 'var(--v-swap)'], ['picked', 'var(--v-found)'], ['skipped (overlap)', 'var(--v-pivot)'], ['room busy until', 'var(--v-path)']]} />
     </div>
   )
 }

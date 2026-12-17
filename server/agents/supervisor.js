@@ -10,6 +10,9 @@
 //
 // Offline (no API keys) the same loop runs on deterministic routing rules (server/llm/mock.js).
 
+import { learningRequest, localLesson } from '../agent/learning.js'
+import { visualizationTarget } from '../builder/needs.js'
+import { buildSuggestion } from '../algorithms/catalog.js'
 import crypto from 'node:crypto'
 import { T } from '../agent/trace.js'
 import { emitTrace, emitEvent } from '../agent/events.js'
@@ -19,7 +22,8 @@ import { SUPERVISOR_TOOLS, SPECIALISTS } from './allowlists.js'
 import { createCheckpointer, createMemoryCollection } from '../storage/collections.js'
 import { delimit, DATA_RULE } from './safety.js'
 import { ALGORITHMS } from '../../shared/registry.js'
-import { PLAN_REQUEST } from './coach.js'
+import { PLAN_REQUEST, coachIntent } from './coach.js'
+import { utcToday } from '../../shared/calendar.js'
 // v13: retrieval-augmented, personal replies (server/rag)
 import { createRetriever } from '../rag/retriever.js'
 import { algorithmDocs, studentDocs, conversationDocs, personaOf } from '../rag/corpus.js'
@@ -27,10 +31,10 @@ import { STYLE_GUIDE, personalizeOffline } from '../rag/style.js'
 import { checkGrounding } from '../rag/grounding.js'
 import { rememberTurn } from '../rag/memory.js'
 
-export const SUPERVISOR_SYSTEM = `You are the supervisor of AlgoMetis, an algorithms tutor for students. You do not solve problems yourself: you decide which specialist agent handles the student's message, using tools.
+export const SUPERVISOR_SYSTEM = `You are the supervisor of AlgoMetis, a general learning mentor for students. You do not solve problems yourself: you decide which specialist agent handles the student's message, using tools.
 
 Specialists:
-- solve: the student describes a real-world task or problem (routes, ordering, packing, scheduling, sorting, searching, similarity, coins). It finds the best algorithm with evidence. It also answers short algorithm concept questions and politely refuses off-topic requests.
+- solve: the student describes a real-world task or problem (routes, ordering, packing, scheduling, sorting, searching, similarity, coins). It finds the best algorithm with evidence. Always use solve for explanations, learning requests and conceptual questions across all subjects, even outside computing. Never reject a topic because it is absent from the catalog.
 - tutor: the student asks how an algorithm works on specific data (the visualizer context, or the algorithm Solve just recommended). It explains steps using real step data.
 - code_review: the student submitted C code (with the assignment question). It statically reviews the code. It never runs it.
 - coach: the student asks what to study next or for a study plan; or asks about their own calendar: what to do today or this week, pending reviews, their exams and deadlines, their progress; or asks to add or remove an important date (exam, assignment, interview) or to mark a review done. It plans with spaced reviews around their exams and answers from their calendar.
@@ -143,7 +147,8 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   const persona = personaOf(profile)
   // a yes to the walk-through offered in the previous answer goes straight to the tutor
   const offer = !saved?.pending && AFFIRM.test(message) ? await checkpointer.get(`offer:${threadId}`) : null
-  const recent = saved?.pending ? null : await checkpointer.get(`turns:${threadId}`)
+  const turnsKey = `turns:${ctx.studentId || 'anonymous'}:${threadId}`
+  const recent = saved?.pending ? null : await checkpointer.get(turnsKey)
   if (offer) await checkpointer.delete(`offer:${threadId}`)
 
   let state
@@ -156,16 +161,45 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
     const code = attachments.code ? { question: attachments.question || message, code: attachments.code } : splitCode(message)
     state = { messages: [], handoffs: [], asked: 0, pending: null, lastSolve: offer ? { algorithmId: offer.algorithmId, name: offer.name, input: offer.input } : null, followUp: offer ? 'explain' : null, retrieved: null, turns: Array.isArray(recent?.turns) ? recent.turns : [], results: {}, studentTexts: [offer ? `${message} (yes: explain step by step how ${offer.name} works on my data)` : message], attachments: { ...attachments, ...(code ? { code: code.code, question: code.question } : {}) } }
     const notes = []
+    if (state.turns.length) notes.push(delimit('student_data', JSON.stringify(state.turns.slice(-4))))
     if (state.attachments.code) notes.push(`Attachment: C code (${String(state.attachments.code).split('\n').length} lines) with the assignment question.`)
     if (state.attachments.algoId) notes.push(`Visualizer context: algorithm ${state.attachments.algoId}, step ${Number(state.attachments.stepIndex || 0) + 1}.`)
     state.messages.push({ role: 'user', content: [delimit('student_message', code ? code.question : message), ...notes].join('\n') })
   }
   const studentText = () => state.studentTexts.join('\n')
 
+  // Only the immediately preceding Coach turn in this student's thread can supply a missing field.
+  const pending = recent?.calendarFollowUp
+  const study = !state.attachments.code && !state.attachments.algoId && studentText().length <= 2000
+    ? coachIntent(studentText(), ctx.today || utcToday(), pending) : null
+  const calendarIntent = ['add_event', 'need_date', 'exam_topics', 'multiple_dates', 'check_date', 'no_change'].includes(study?.intent)
+  const studySupport = study?.intent === 'study_support' && /\b(i|my|me|feeling)\b/i.test(studentText())
+
   const pause = async (status, extra) => {
     await checkpointer.put(key, state)
     const msg = status === 'clarify' ? extra.questions.join('\n') : extra.question
     return { status, threadId, message: msg, ...extra, handoffs: state.handoffs, results: state.results, trace }
+  }
+
+  const answering = state.pending?.type === 'visualizer'
+  if (!state.attachments.code && !state.attachments.algoId && !calendarIntent && (!state.pending || answering)) {
+    const target = visualizationTarget(message, answering)
+    if (target && !target.name && !target.builtin && !answering) {
+      const question = 'Which algorithm would you like to see? Try Round Robin or binary search.'
+      state.pending = { type: 'visualizer' }
+      trace.push(T.interrupt('supervisor', 'Waiting for an algorithm name', [question]))
+      return pause('ask', { question, questions: [question] })
+    }
+    if (target?.name || target?.builtin) {
+      const suggestion = target.name ? await buildSuggestion(message, ctx.studentId, target) : null
+      trace.push(T.decision('supervisor', 'Looked up the requested visualizer', target))
+      await checkpointer.delete(key)
+      return { status: 'done', threadId, trace, results: {}, handoffs: [],
+        message: target.builtin ? 'Open the visualizer to walk through the example.' :
+          suggestion.algorithm ? 'Here’s your saved example.' : 'I’ll check whether I can build a verified example for you.',
+        ...(suggestion ? { buildSuggestion: { ...suggestion, request: studentText(), input: target.input } } : { suggestAlgorithm: target.builtin }) }
+    }
+    if (answering) state.pending = null
   }
 
   async function handoff(agentId, taskText, callId) {
@@ -179,7 +213,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
       const input = state.attachments.algoId ? state.attachments.input : state.lastSolve?.input
       if (!algoId || !input) return { error: 'The tutor needs an algorithm and input: hand off to solve first, or open the visualizer.' }
       task = { algoId, input, stepIndex: state.attachments.algoId ? state.attachments.stepIndex || 0 : 0, question: String(taskText || studentText()).slice(0, 2000), history: [] }
-    } else if (agentId === 'coach') task = PLAN_REQUEST.test(studentText()) ? { goal: studentText().slice(0, 500), today: ctx.today } : { question: studentText().slice(0, 2000), today: ctx.today }
+    } else if (agentId === 'coach') task = !calendarIntent && PLAN_REQUEST.test(studentText()) ? { goal: studentText().slice(0, 500), today: ctx.today } : { question: studentText().slice(0, 2000), today: ctx.today, pending }
     else if (agentId === 'quiz') task = { algorithmId: mentionedAlgorithm(`${taskText} ${studentText()}`) || state.lastSolve?.algorithmId || null, count: 3 }
     else {
       if (!state.attachments.code) return { error: 'No C code was attached. Ask the student to paste their C program.' }
@@ -260,7 +294,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
       method: r.method,
       ...(r.note ? { note: r.note } : {}),
       // the student's own words stay delimited data inside the tool result
-      items: r.items.map((x) => ({ id: x.id, kind: x.kind, title: x.title, text: x.studentText ? delimit('student_data', x.text) : x.text })),
+      items: r.items.map((x) => ({ id: x.id, kind: x.kind, title: x.studentText ? delimit('student_data', x.title) : x.title, text: x.studentText ? delimit('student_data', x.text) : x.text })),
     }
   }
   /** The offline answer (and the fallback): composed from the results, then personalised from retrieved items. */
@@ -272,17 +306,37 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   let answerSources = []
   let answerSource = 'agent'
 
+  // Route explicit lessons directly so a supervisor cannot decline before consulting Solve.
+  const lessonRequest = !state.pending && !state.handoffs.length && !state.attachments.code && !state.attachments.algoId &&
+    !calendarIntent && !studySupport && !offer && !PLAN_REQUEST.test(message) &&
+    learningRequest(message) && (localLesson(message) || /\b(?:learn|teach me|understand)\b/i.test(message))
+  if (lessonRequest) {
+    const args = { agent: 'solve', task: 'Explain the topic with a worked example.' }
+    state.messages.push({ role: 'assistant', content: '', toolCalls: [{ id: 'lesson', name: 'handoff_to', args }] })
+    const result = await handoff('solve', args.task, 'lesson')
+    if (state.pending?.type === 'clarify') return pause('clarify', { questions: result.questions })
+    state.messages.push({ role: 'tool', name: 'handoff_to', toolCallId: 'lesson', content: JSON.stringify(result) })
+    await retrieve(message)
+    trace.push(T.decision('supervisor', 'Retrieved context for this lesson', { method: state.retrieved.method }))
+  }
+
   // ------------------------------------------------ the decision loop
   let answer = null
+  if (lessonRequest && state.results.solve?.status === 'answer') {
+    const composed = composedPersonal()
+    answer = composed.text
+    answerSources = composed.used
+    answerSource = 'rules'
+  }
   for (let turn = 1; turn <= spec.budgets.maxTurns && answer === null; turn++) {
     const lastResult = state.handoffs.length ? state.results[state.handoffs.at(-1).agent] : null
     const res = await ctx.llm.chat({
-      system: SUPERVISOR_SYSTEM,
+      system: (calendarIntent || studySupport) ? SUPERVISOR_SYSTEM + '\nRoute this study message to Coach. Confirm changes only from the Coach tool result.' : SUPERVISOR_SYSTEM,
       messages: state.messages,
       tools: SUPERVISOR_TOOL_DEFS.filter((t) => SUPERVISOR_TOOLS.includes(t.name)),
       toolChoice: 'auto',
       purpose: 'supervisor',
-      hint: { message: studentText(), hasCode: !!state.attachments.code, algoId: state.attachments.algoId || null, page: state.attachments.page || null, asked: state.asked, handoffs: state.handoffs.map((h) => ({ agent: h.agent, status: h.status, algorithmId: h.algorithmId, name: h.name })), lastStatus: lastResult?.status, followUp: state.followUp, retrieved: !!state.retrieved, composed: composedPersonal().text, composedSources: composedPersonal().used },
+      hint: { message: studentText(), calendarIntent, studySupport, hasCode: !!state.attachments.code, algoId: state.attachments.algoId || null, page: state.attachments.page || null, asked: state.asked, handoffs: state.handoffs.map((h) => ({ agent: h.agent, status: h.status, algorithmId: h.algorithmId, name: h.name })), lastStatus: lastResult?.status, followUp: state.followUp, retrieved: !!state.retrieved, composed: composedPersonal().text, composedSources: composedPersonal().used },
     })
     state.messages.push({ role: 'assistant', content: res.text || '', toolCalls: res.toolCalls })
     if (res.text) trace.push(T.llm('supervisor', `Thinks (turn ${turn}${res.isMock ? ' · offline rules' : res.label ? ` · ${res.label}` : ''})`, res.text))
@@ -357,7 +411,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   // keep the conversation going: recent turns (for the next message's retrieval) and a pending offer
   const turns = [...state.turns, { role: 'student', text: String(message).slice(0, 600) }, { role: 'mentor', text: answer.slice(0, 600) }].slice(-6)
   await checkpointer.delete(key) // the finished conversation state is freed (v9 L4); only the short recent turns stay
-  await checkpointer.put(`turns:${threadId}`, { turns })
+  await checkpointer.put(turnsKey, { turns, calendarFollowUp: state.results.coach?.followUp || null })
   if (state.lastSolve && answer.includes(WALKTHROUGH)) await checkpointer.put(`offer:${threadId}`, { ...state.lastSolve })
   rememberTurn(ctx.store, ctx.studentId, { message, handoffs: state.handoffs, results: state.results })
   const sources = answerSources.map((id) => state.retrieved?.items.find((x) => x.id === id)).filter(Boolean).map((x) => ({ id: x.id, kind: x.kind, title: x.title }))

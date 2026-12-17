@@ -3,6 +3,7 @@
 // generated code ever runs in the browser and the page CSP stays as strict as before.
 
 import React, { useEffect, useMemo, useState } from 'react'
+import { TracePanel } from '../components/TracePanel.jsx'
 import { api } from '../api.js'
 import { useStepPlayback } from '../visualizer/useStepPlayback.js'
 import { Stage } from '../visualizer/Visualizer.jsx'
@@ -12,7 +13,7 @@ import { TutorPanel } from '../visualizer/TutorPanel.jsx'
 import { Kicker, Icon, CATEGORY_ACCENT } from '../components/ui.jsx'
 import { ErrorBoundary } from '../components/ErrorBoundary.jsx'
 
-const CAT_LABEL = { searching: 'Searching', sorting: 'Sorting', graphs: 'Graphs', greedy: 'Greedy', dp: 'Dynamic programming', strings: 'Strings', backtracking: 'Backtracking', structures: 'Data structures', flows: 'Network flows', math: 'Math' }
+const CAT_LABEL = { searching: 'Searching', sorting: 'Sorting', graphs: 'Graphs', greedy: 'Greedy', dp: 'Dynamic programming', strings: 'Strings', backtracking: 'Backtracking', structures: 'Data structures', flows: 'Network flows', math: 'Math', scheduling: 'Scheduling' }
 
 /** The "AI-generated" badge with its review status. */
 export function GeneratedBadge({ generated }) {
@@ -70,6 +71,9 @@ const Safe = ({ name, k, children }) => (
   </ErrorBoundary>
 )
 
+// Carry a requested dataset to the player without putting it in a public catalog or URL.
+let requestedExample = null
+
 /** The visualizer page of a generated algorithm (steps from the server). */
 export function GeneratedVisualizePage({ algoId }) {
   const [data, setData] = useState(null)
@@ -89,9 +93,12 @@ export function GeneratedVisualizePage({ algoId }) {
       .generatedOne(algoId)
       .then((r) => {
         setData(r)
-        setInput(r.algorithm.sample)
-        setDraft(JSON.stringify(r.algorithm.sample, null, 2))
-        setRun(r.run)
+        const example = requestedExample?.id === algoId ? requestedExample : null
+        requestedExample = null
+        const initial = example?.input || r.algorithm.sample
+        setInput(initial)
+        setDraft(JSON.stringify(initial, null, 2))
+        setRun(example?.run || r.run)
         api.studied(algoId)
       })
       .catch((e) => setError(e.status === 404 ? null : e.message) || setData(false))
@@ -234,49 +241,78 @@ export function GeneratedVisualizePage({ algoId }) {
   )
 }
 
-/**
- * Offer to build an algorithm that is not in the catalog (Mentor and Code Review replies carry a
- * buildSuggestion). Shows the Builder's verdict honestly, with the closest verified algorithm on failure.
- */
+function ExamplePreview({ id, input, onReady }) {
+  const [steps, setSteps] = useState([])
+  const [index, setIndex] = useState(0)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    const example = input ? api.generatedRun(id, input) : api.generatedOne(id)
+    example.then(({ run }) => {
+      if (!run?.steps?.length) throw new Error('Example unavailable.')
+      if (active) {
+        setSteps(run.steps)
+        if (input) onReady({ id, input, run })
+      }
+    }).catch(e => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [id, input, onReady])
+  if (!steps.length) return <span role="status">{error || 'Loading example…'}</span>
+  return <>
+    <Stage compact step={steps[index]} input={{}} title="Example" />
+    <div aria-live="polite">{steps[index].message}</div>
+    <div className="row">
+      <button className="btn sm" disabled={!index} onClick={() => setIndex(index - 1)}>Previous</button>
+      <span className="small">{index + 1} / {steps.length}</span>
+      <button className="btn sm" disabled={index === steps.length - 1} onClick={() => setIndex(index + 1)}>Next</button>
+    </div>
+  </>
+}
+
+// A suggestion belongs to one response. Reopening a tab or StrictMode remounts reuse its build.
+const builds = new WeakMap()
 export function BuildOffer({ suggestion, request }) {
-  const [state, setState] = useState(null)
-  const [busy, setBusy] = useState(false)
-  if (!suggestion) return null
-  const go = async () => {
-    setBusy(true)
-    try {
-      setState(await api.buildAlgorithm(request, suggestion.name))
-    } catch (e) {
-      setState({ status: 'error', message: e.status === 429 ? 'The Algorithm Builder is busy for you right now (it has a strict rate limit). Try again in a few minutes.' : e.message })
-    } finally {
-      setBusy(false)
+  const [example, setExample] = useState(null)
+  const [completed, setCompleted] = useState(null)
+  const state = completed?.suggestion === suggestion ? completed.result : null
+  const eligible = suggestion?.canBuild && !suggestion.pending && !suggestion.algorithm
+  useEffect(() => {
+    if (!eligible) return
+    if (!builds.has(suggestion)) {
+      const task = api.buildAlgorithm((suggestion.request || request).slice(0, 2000), suggestion.name)
+        .catch(e => ({ status: 'error', message: e.status === 429 ? 'Builder limit reached. Try again later.' : e.message }))
+      builds.set(suggestion, task)
     }
-  }
+    let active = true
+    builds.get(suggestion).then(result => {
+      if (active) setCompleted({ suggestion, result })
+    })
+    return () => { active = false }
+  }, [eligible, suggestion, request])
+  if (!suggestion) return null
   const algo = state?.algorithm || suggestion.algorithm || (state?.existing?.url ? state.existing : null)
   return (
     <div className="card pad stack-sm" style={{ marginTop: 'var(--s3)' }}>
       <Kicker>Beyond the 22 verified algorithms</Kicker>
       <div className="small">
-        This needs <strong>{suggestion.name}</strong>.
+        <strong>{suggestion.name}</strong>
       </div>
       {algo ? (
-        <a className="btn sm" href={algo.url || `#/visualize/${algo.id}`}>
+        <a className="btn sm" onClick={() => { requestedExample = example?.input === suggestion.input ? example : null }} href={algo.url || `#/visualize/${algo.id}`}>
           Open {algo.name} <Icon name="arrow" size={12} />
         </a>
-      ) : state ? null : suggestion.canBuild ? (
-        <div className="row">
-          <button className="btn primary sm" disabled={busy} onClick={go}>
-            <Icon name="spark" /> {busy ? 'Building and verifying…' : 'Build it with the Algorithm Builder'}
-          </button>
-          <span className="tiny muted">It is checked against an independent brute-force method before you see it.</span>
-        </div>
+      ) : state ? null : eligible ? (
+        <span role="status" className="small muted">Building and verifying…</span>
       ) : (
         <span className="tiny muted">{suggestion.pending ? 'Someone already asked for it; it is waiting for a teacher’s review.' : 'Building new algorithms is turned off on this server.'}</span>
       )}
       {state && <div className={`banner small ${state.status === 'verified' || state.status === 'exists' ? 'ok' : 'warn'}`}>{state.message}</div>}
+      {algo && <span className="tiny muted">{algo.generated?.label || algo.label}</span>}
+      {algo && !algo.builtin && <Safe name="Example" k={algo.id}><ExamplePreview key={algo.id} id={algo.id} input={suggestion.input} onReady={setExample} /></Safe>}
+      {state?.trace?.length > 0 && <TracePanel trace={state.trace} />}
       {state?.closest && (
         <a className="btn sm" href={state.closest.url}>
-          Open {state.closest.name} instead <Icon name="arrow" size={12} />
+          Explore {state.closest.name} <Icon name="arrow" size={12} />
         </a>
       )}
     </div>
@@ -341,7 +377,7 @@ export function AdminAlgorithmsPage() {
         <button className="btn sm" type="submit">
           Load
         </button>
-        <span className="tiny muted">Not needed on localhost when ADMIN_TOKEN is unset.</span>
+        <span className="tiny muted">Set ADMIN_TOKEN on the API server to enable review.</span>
       </form>
       {error && <div className="banner warn small">{error}</div>}
       {list && !list.length && <div className="card pad muted">No AI-generated algorithms yet.</div>}

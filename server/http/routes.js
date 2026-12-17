@@ -30,6 +30,8 @@ import { clientKey } from './rateLimit.js'
 import { createProcessSandbox } from '../../sandbox/host.mjs'
 import { createGeneratedStore } from '../builder/store.js'
 import { configureCatalog, refreshCatalog, listAlgorithms, getAlgorithmFor, codeFor, runAlgorithm as runCatalogAlgorithm, isBuiltin, hasAlgorithm, buildSuggestion } from '../algorithms/catalog.js'
+import { findRecipe } from '../builder/recipes.js'
+import { createMock } from '../llm/mock.js'
 import { identifyNeed } from '../builder/needs.js'
 import { createEmbedder } from '../rag/embeddings.js'
 import { createRetriever } from '../rag/retriever.js'
@@ -336,7 +338,9 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
       const t0 = Date.now()
       const usage = []
       const runId = crypto.randomUUID()
-      const { result } = await runAgent('builder', { request: v.request, name: v.name }, { llm: withDeadline(llm, deadline()), baseLlm: llm, studentId, usage, runBudget: runBudget(), generated, builderSandbox })
+      // Prefer a reproducible recipe when available, even with provider keys configured.
+      const writer = findRecipe(v.name || v.request) ? createMock() : llm
+      const { result } = await runAgent('builder', { request: v.request, name: v.name }, { llm: withDeadline(writer, deadline()), baseLlm: writer, studentId, usage, runBudget: runBudget(), generated, builderSandbox })
       const usageSummary = summarizeUsage(usage, pricing)
       saveRun(runId, { kind: 'builder', startedAt: t0, ms: Date.now() - t0, status: result.status, algorithmId: result.algorithm?.id ?? result.existing?.id ?? null, submissions: result.submissions, toolSteps: result.toolSteps, trace: result.trace, usage, usageSummary })
       return jsonSafe({ ...result, runId, usage: usageSummary })
@@ -383,11 +387,13 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
     },
     // admin review (human in the loop): pending algorithms become visible to everyone only once approved
     'GET /api/admin/generated': async ({ req }) => {
+      if (!admin.configured) throw new HttpError(403, 'Set ADMIN_TOKEN to enable algorithm review.')
       admin.require(req, 'the generated-algorithm review')
       const all = generated ? await generated.all() : []
       return jsonSafe({ algorithms: all.map((r) => ({ id: r.id, name: r.spec.name, category: r.spec.category, status: r.status, createdAt: r.createdAt, reviewedAt: r.reviewedAt || null, reviewNote: r.reviewNote || '', request: r.request, complexity: r.spec.complexity, view: r.spec.view, description: r.spec.description, checks: (r.verification?.checks || []).map((c) => ({ name: c.name, ok: c.ok, detail: c.detail })), source: r.spec.source })) })
     },
     'POST /api/admin/generated/:id/approve': async ({ req, params, body }) => {
+      if (!admin.configured) throw new HttpError(403, 'Set ADMIN_TOKEN to enable algorithm review.')
       admin.require(req, 'the generated-algorithm review')
       const id = V.validateAlgorithmId(params.id)
       const { note } = V.validateReview(body)
@@ -397,6 +403,7 @@ function buildRouteTable({ llm, store, storage, solveGraph, checkpointer, cfg, m
       return { id, status: rec.status }
     },
     'POST /api/admin/generated/:id/reject': async ({ req, params, body }) => {
+      if (!admin.configured) throw new HttpError(403, 'Set ADMIN_TOKEN to enable algorithm review.')
       admin.require(req, 'the generated-algorithm review')
       const id = V.validateAlgorithmId(params.id)
       const { note } = V.validateReview(body)

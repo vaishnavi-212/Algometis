@@ -106,8 +106,48 @@ test('ui: navigation and routes are only added to (v8 links keep their order; ne
   const links = [...nav.matchAll(/\['([a-z-]+)', '([^']+)', '(#\/[a-z-]*)'\]/g)].map((m) => m.slice(1).join('|'))
   assert.deepEqual(links.slice(0, 5), ['home|Home|#/', 'mentor|AI Mentor|#/mentor', 'code-review|Code Review|#/code-review', 'explore|Visualizers|#/explore', 'practice|Practice|#/practice'])
   assert.ok(links.includes('coach|Coach|#/coach'))
+  assert.ok(!links.some(link => link.startsWith('calendar|')))
   assert.ok(!links.some((l) => l.startsWith('teacher|')), 'v11: no Teacher link')
   const app = fs.readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8')
   for (const r of ['mentor', 'solve', 'code-review', 'review', 'explore', 'learn', 'visualize', 'practice', 'coach']) assert.match(app, new RegExp(`page === '${r}'`), r)
+  assert.equal(app.match(/<CoachPage/g).length, 1)
+  assert.match(app, /page === 'calendar'/, 'old bookmarks open Coach')
+  const coach = fs.readFileSync(new URL('../src/pages/CoachPage.jsx', import.meta.url), 'utf8')
+  assert.equal(coach.match(/<CalendarCard/g).length, 1)
   assert.doesNotMatch(app, /page === 'teacher'/, 'v11: no Teacher page')
+})
+
+test('invalid student signature offers calendar and stream recovery without replacing the saved ID', async t => {
+  const app = await startApp()
+  t.after(app.close)
+  const original = 's_invalidtest-0000000000000000'
+  const saved = new Map([['algometis.studentId', original]])
+  const tab = new Map()
+  const storage = map => ({
+    getItem: key => map.get(key) ?? null,
+    setItem: (key, value) => map.set(key, value),
+    removeItem: key => map.delete(key),
+  })
+  const browser = new EventTarget()
+  browser.location = { reload() {} }
+  let alerts = 0
+  browser.addEventListener('algometis:invalid-student', () => alerts++)
+  for (const [key, value] of Object.entries({ window: browser, localStorage: storage(saved), sessionStorage: storage(tab) })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key])
+  }
+  const client = await import('../src/api.js?stale')
+  await withBase(app.base, async () => {
+    await assert.rejects(client.api.calendar(), /cannot verify/)
+    await assert.rejects(client.api.stream(null, 'Hello'), /cannot verify/)
+    assert.equal(alerts, 2)
+    client.switchTestProfile(true)
+    const fresh = await import('../src/api.js?fresh')
+    assert.ok((await fresh.api.calendar()).calendar.days.length >= 28)
+    assert.match(fresh.studentId(), /-[a-f0-9]{16}$/)
+    assert.equal(saved.get('algometis.studentId'), original)
+    fresh.switchTestProfile(false)
+    assert.equal(fresh.getStudentId(), original)
+  })
 })
