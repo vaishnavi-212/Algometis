@@ -295,7 +295,7 @@ export function BuildOffer({ suggestion, request }) {
     <div className="card pad stack-sm" style={{ marginTop: 'var(--s3)' }}>
       <Kicker>Beyond the 22 verified algorithms</Kicker>
       <div className="small">
-        This needs <strong>{suggestion.name}</strong>.
+        <strong>{suggestion.name}</strong>
       </div>
       {algo ? (
         <a className="btn sm" onClick={() => { requestedExample = example?.input === suggestion.input ? example : null }} href={algo.url || `#/visualize/${algo.id}`}>
@@ -312,7 +312,7 @@ export function BuildOffer({ suggestion, request }) {
       {state?.trace?.length > 0 && <TracePanel trace={state.trace} />}
       {state?.closest && (
         <a className="btn sm" href={state.closest.url}>
-          Open {state.closest.name} instead <Icon name="arrow" size={12} />
+          Explore {state.closest.name} <Icon name="arrow" size={12} />
         </a>
       )}
     </div>

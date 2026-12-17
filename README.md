@@ -209,7 +209,10 @@ not the accuracy of every sentence in the lesson.
 
 In AI Mentor or Code Review, ask for KMP string search. When the UI receives a recognised missing
 algorithm, it starts the rate-limited Builder automatically. Offline recipes cover KMP, Union-Find,
-Trie, N-Queens, maximum flow, linear regression and Round Robin. Ask Mentor for a visualizer, then reply “Round Robin”
+Trie, N-Queens, maximum flow, linear regression, logistic regression and Round Robin.
+Try “teach me logistic regression” for a binary classifier with one feature, editable labeled points
+and a probability curve that updates over 12 training passes. The gate checks the gradient updates
+against finite differences of the loss. Ask Mentor for a visualizer, then reply “Round Robin”
 or try “visualize Round Robin bursts [5, 2, 1] quantum 2”. The preview opens in chat. Open the
 full player for code and editable input. All processes arrive at zero. Custom bursts stay separate
 from the catalog sample. For unfamiliar names try “visualize <name>”. These builds need a model
@@ -231,7 +234,9 @@ timeline, recursion tree), code panel and Explore page as the built-in ones.
 - **Verification gate.** The example input must match the schema; repeated runs must give the same output;
   steps must fit the step format and the chosen view; results must match an independently written
   reference on random and edge inputs; timing growth must roughly confirm the claimed complexity. The
-  Builder may revise at most twice, then reports the failure and offers the closest verified algorithm.
+  Builder requests a JSON draft when there is no local implementation. The server submits drafts to
+  the verification gate and permits at most two revisions. If verification fails, the app explains
+  what failed and offers a related built-in only when a match is available.
 - **Human review.** The student who asked sees the new algorithm at once, marked "not yet reviewed".
   Everyone else sees it only after an admin approves it at `#/admin/algorithms` (needs `ADMIN_TOKEN`).
   Duplicates are removed by canonical name.
@@ -353,7 +358,7 @@ flowchart TD
 
 ### 4. Measured results
 
-`npm run eval` runs 132 agent cases offline and deterministically (also in CI). The same command with
+`npm run eval` runs 133 agent cases offline and deterministically (also in CI). The same command with
 `--live` runs them on real providers.
 
 | Suite | Cases | Passed | Tool calls per case | p50 latency (offline) |

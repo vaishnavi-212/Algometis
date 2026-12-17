@@ -302,3 +302,57 @@ test('regression handles negative slopes, noisy inputs and identical predictors'
   assert.equal(sample.steps[0].view.plot.count, 1)
   assert.deepEqual(sample.steps.at(-1).view.plot.fit, [2,1])
 })
+
+test('logistic regression trains a changing probability curve and validates labels', async () => {
+  const generated = fresh()
+  configureCatalog({ generated, sandbox })
+  await refreshCatalog()
+  const r = await build('I want to learn logistic regression', { generated })
+  assert.equal(r.status, 'verified')
+  assert.equal(r.algorithm.id, 'logistic_regression')
+  const run = points => runAlgorithm(r.algorithm.id, { points }, { studentId: 'stu_a' })
+  const sample = await run([{ x: -1, y: 0 }, { x: 1, y: 1 }])
+  assert.deepEqual(sample.steps[0].view.plot.sigmoid, [0, 0])
+  assert.deepEqual(sample.steps.at(-1).view.plot.sigmoid, sample.result.answer)
+  assert.ok(sample.result.answer[0] > 0)
+  assert.equal((await run([{ x: 0, y: 2 }])).ok, false)
+})
+
+test('live writer submits drafts through the gate, repairs invalid JSON and cannot skip to a report', async () => {
+  const generated = fresh()
+  const spec = { ...RECIPES.find(r => r.spec.id === 'logistic_regression').spec, name: 'Sigmoid classifier', id: 'sigmoid_classifier' }
+  const requests = []
+  const llm = { async chat(req) {
+    requests.push(req)
+    if (requests.length === 1) return { text: 'not JSON', toolCalls: [{ name: 'report_result', args: { status: 'verified' } }] }
+    return { text: JSON.stringify(spec) }
+  } }
+  const result = await build('Sigmoid classifier', { generated, llm })
+  assert.equal(result.status, 'verified')
+  assert.equal(result.submissions, 2)
+  assert.equal(requests[0].purpose, 'builder_spec')
+  assert.match(requests[1].messages[0].content, /valid JSON/)
+  assert.deepEqual(result.toolSteps, ['check_catalog', 'get_step_format', 'submit_spec', 'submit_spec', 'report_result'])
+})
+
+test('a provider outage cannot invent an unrelated fallback or a verification run', async () => {
+  const llm = { chat: async () => ({ isMock: true, text: 'OK.' }) }
+  const r = await build('Exponential smoothing', { generated: fresh(), llm })
+  assert.equal(r.closest, null)
+  assert.equal(r.submissions, 0)
+  assert.equal(r.status, 'failed')
+  assert.match(r.message, /No draft reached verification/)
+  assert.doesNotMatch(r.message, /BFS/)
+})
+
+test('invalid live drafts exhaust exactly three attempts without saving an algorithm', async () => {
+  const generated = fresh()
+  let calls = 0
+  const llm = { async chat() { calls++; return { text: '{"source":"invalid"}' } } }
+  const r = await build('Exponential smoothing', { generated, llm })
+  assert.equal(calls, MAX_SUBMISSIONS)
+  assert.equal(r.submissions, MAX_SUBMISSIONS)
+  assert.equal(r.algorithm, null)
+  assert.equal(r.closest, null)
+  assert.match(r.message, /Spec fields/)
+})

@@ -5,6 +5,7 @@ export function learningRequest(text) {
 
 // Short local references for disconnected sessions. Live routing can name other methods.
 const lessons = [
+  [/\blogistic regression\b/i, 'Logistic regression', 'Logistic regression predicts the probability of a class, such as pass or fail. It converts a weighted score into a probability using the S-shaped sigmoid function. At a score of zero, that probability is 0.5.\n\nImagine predicting a pass from study time. Training adjusts the weight and bias by comparing predictions with actual results. Watch how the curve changes after each update.'],
   [/\b(?:simple )?linear regression\b/i, 'Linear regression', 'Linear regression fits a line to predict a number. It chooses the slope and intercept that minimize the sum of squared vertical errors.\n\nImagine one, two and three hours of practice giving scores of 3, 5 and 7. Each extra hour adds 2 in this example, so the line is y = 2x + 1. At four hours it predicts 9. A prediction is an estimate, not a guarantee.'],
   [/\bgradient descent\b/i, 'Gradient descent', 'Gradient descent adjusts a parameter in the direction that reduces a loss locally. For the loss x² at x = 3, the derivative is 6. With a learning rate of 0.1, the next x is 3 − 0.1 × 6 = 2.4. Try comparing the loss before and after the step.'],
   [/\bk[- ]?means\b/i, 'K-means clustering', 'K-means alternates between assigning points to the nearest center and moving each center to the mean of its group. With points 1, 3, 8 and 10 and centers 1 and 10, the new centers are 2 and 9.'],

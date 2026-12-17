@@ -1,6 +1,7 @@
 {
   "description": "v13 Algorithm Builder: requests for algorithms outside the 22 built-ins. Offline, the Builder submits hand-written recipes through the same verification gate; with no recipe it must report an honest failure that names a verified built-in. Requests for built-ins and repeated requests must not build anything. Injection text in the request is data.",
   "cases": [
+    { "id": "binary-classifier", "request": "Teach me logistic regression", "expect": { "status": "verified", "id": "logistic_regression", "view": "table" } },
     { "id": "fit-line", "request": "Teach me linear regression", "expect": { "status": "verified", "id": "linear_regression", "view": "table" } },
     { "id": "round-robin", "request": "round robin", "expect": { "status": "verified", "id": "round_robin", "view": "timeline" } },
     { "id": "kmp-named", "request": "I need the KMP algorithm to find a word in a long text", "expect": { "status": "verified", "id": "kmp_search", "view": "table" } },

@@ -56,7 +56,11 @@ export function builtinNamed(text) {
 
 /** The verified built-in algorithm closest to a request (word overlap with name and description). */
 export function closestBuiltin(text) {
+  // Only suggest a related technique. A shared filler word is not a match.
+  if (/\b(sudoku|backtracking)\b/i.test(text)) return { id: 'dfs', name: ALGORITHMS.dfs.name }
+  if (/\b(segment tree|interval search)\b/i.test(text)) return { id: 'binary_search', name: ALGORITHMS.binary_search.name }
   const w = words(text)
+  for (const word of 'the and for with this that from algorithm how want learn teach about show example build using please visualize'.split(' ')) w.delete(word)
   let best = null
   for (const [id, a] of Object.entries(ALGORITHMS)) {
     const aw = words(`${a.name} ${a.whenToUse} ${a.category}`)
@@ -64,7 +68,7 @@ export function closestBuiltin(text) {
     for (const x of w) if (aw.has(x)) score++
     if (!best || score > best.score) best = { id, name: a.name, score }
   }
-  return best && best.score > 0 ? { id: best.id, name: best.name } : { id: 'bfs', name: ALGORITHMS.bfs.name }
+  return best && best.score > 0 ? { id: best.id, name: best.name } : null
 }
 
 // Keep the intent across a clarification even if the next message is just a name.

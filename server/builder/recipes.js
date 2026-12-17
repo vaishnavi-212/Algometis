@@ -903,6 +903,93 @@ function gen(n,rand) {
 }`,
     },
   },
+  {
+    match: /\b(?:binary )?logistic regression\b/i,
+    spec: {
+      id: 'logistic_regression', name: 'Logistic regression', aliases: ['Binary logistic regression'],
+      category: 'math', view: 'table', growth: 'n', growthBase: 4,
+      description: 'Fit a binary classifier to one feature using gradient descent. The sigmoid curve converts each score to a probability.',
+      whenToUse: 'Estimate the probability of one of two outcomes from a numeric feature.',
+      pitfalls: 'This demo uses 12 full-batch updates on small scaled inputs. It illustrates training and does not guarantee convergence or calibration.',
+      complexity: { time: 'O(n)', space: 'O(1)' },
+      inputSchema: { type: 'object', required: ['points'], additionalProperties: false, properties: {
+        points: { type: 'array', minItems: 1, maxItems: 32, items: { type: 'object', required: ['x','y'], additionalProperties: false, properties: {
+          x: { type: 'number', minimum: -4, maximum: 4 }, y: { type: 'integer', minimum: 0, maximum: 1 },
+        } } },
+      } },
+      example: { points: [{x:-2,y:0},{x:-1,y:0},{x:1,y:1},{x:2,y:1}] },
+      edgeCases: [{points:[{x:0,y:1}]},{points:[{x:1,y:0},{x:1,y:1}]},{points:[{x:-4,y:1},{x:4,y:0}]}],
+      code: { javascript: `function train(points) {
+  let weight = 0, bias = 0;
+  for (let epoch = 0; epoch < 12; epoch++) {
+    let dw = 0, db = 0;
+    for (const {x, y} of points) {
+      const p = 1 / (1 + Math.exp(-(weight*x + bias))); //@predict
+      dw += (p - y)*x;
+      db += p - y;
+    }
+    weight -= 0.25 * dw / points.length; //@update
+    bias -= 0.25 * db / points.length;
+  }
+  return [weight, bias]; //@done
+}` },
+      source: `
+function run(input, step) {
+  const n = input.points.length
+  let w = 0, b = 0
+  const round = z => Math.round(z*10000)/10000
+  const table = () => ({
+    kind:'table', plot:{points:input.points.map(p => [p.x,p.y]),count:n,sigmoid:[w,b]},
+    rowHeaders:['Model'], colHeaders:['Weight','Bias','P(1) at x=1'],
+    cells:[[round(w),round(b),round(1/(1+Math.exp(-w-b)))]],highlight:{}
+  })
+  for (let epoch = 1; epoch <= 12; epoch++) {
+    let dw = 0, db = 0
+    for (const point of input.points) {
+      const p = 1/(1+Math.exp(-(w*point.x+b)))
+      const error = p-point.y
+      dw += error*point.x
+      db += error
+      if (epoch === 1) step('predict','At x = ' + point.x + ', probability = ' + p + ', label = ' + point.y + '.', 'Zero weight and bias give an initial probability of 0.5. Accumulate the prediction error.', {error:error}, table)
+    }
+    w -= 0.25*dw/n
+    b -= 0.25*db/n
+    step('update','Training pass ' + epoch + ' of 12. Weight = ' + round(w) + ', bias = ' + round(b) + '.', 'Move against the average gradient of binary cross-entropy. The curve shows the new probability of class 1.', {epoch:epoch,weight:w,bias:b}, table)
+  }
+  const summary = 'At x = 1 the fitted probability of class 1 is ' + round(1/(1+Math.exp(-w-b))) + '.'
+  step('done',summary,'A 0.5 threshold predicts class 1 at or above the midpoint.',{weight:w,bias:b},table)
+  return {answer:[w,b],compare:[round(w),round(b)],summary:summary}
+}
+
+function loss(points,w,b) {
+  let sum = 0
+  for (const p of points) {
+    const z = w*p.x+b
+    sum += Math.log(1+Math.exp(z))-p.y*z
+  }
+  return sum/points.length
+}
+
+function oracle(input) {
+  const h = 0.00001
+  const a = input.points
+  let w = 0, b = 0
+  for (let i = 0; i < 12; i++) {
+    const dw = (loss(a,w+h,b)-loss(a,w-h,b))/(2*h)
+    const db = (loss(a,w,b+h)-loss(a,w,b-h))/(2*h)
+    w -= dw/4
+    b -= db/4
+  }
+  return [Math.round(w*10000)/10000,Math.round(b*10000)/10000]
+}
+
+function gen(n,rand) {
+  const points = []
+  for (let i = 0; i < Math.max(1,n); i++) points.push({x:Math.floor(rand()*9)-4,y:Math.floor(rand()*2)})
+  return {points:points}
+}`,
+    },
+  },
 ]
 
 /** The offline recipe for a request, if one matches. */
