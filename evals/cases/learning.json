@@ -362,6 +362,25 @@
       "expect": { "intent": "check_date", "wrote": [], "events": 0 }
     },
     {
+      "id": "coach-offline-frustration",
+      "agent": "coach",
+      "task": { "question": "I am frustrated with binary search", "today": "2026-12-17" },
+      "expect": { "intent": "study_support", "wrote": [], "events": 0, "answerIncludes": ["Keep a window", "Look at the middle item"] }
+    },
+    {
+      "id": "coach-offline-preparation",
+      "agent": "coach",
+      "task": { "question": "How should I get prepared?", "today": "2026-12-17" },
+      "expect": { "intent": "revision_tip", "wrote": [], "events": 0, "answerIncludes": ["practice round"] }
+    },
+    {
+      "id": "coach-offline-grades",
+      "agent": "coach",
+      "setup": { "quiz": { "bfs": { "total": 4, "correct": 3, "level": 2 } } },
+      "task": { "question": "How are my grades?", "today": "2026-12-17" },
+      "expect": { "intent": "progress", "wrote": [], "events": 0, "answerIncludes": ["75% correct"] }
+    },
+    {
       "id": "coach-ask-impossible-date",
       "agent": "coach",
       "task": {

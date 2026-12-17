@@ -166,8 +166,10 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
 
   // Only the immediately preceding Coach turn in this student's thread can supply a missing field.
   const pending = recent?.calendarFollowUp
-  const calendarIntent = !state.attachments.code && !state.attachments.algoId && studentText().length <= 2000 &&
-    ['add_event', 'need_date', 'exam_topics', 'multiple_dates', 'check_date', 'no_change'].includes(coachIntent(studentText(), ctx.today || utcToday(), pending).intent)
+  const study = !state.attachments.code && !state.attachments.algoId && studentText().length <= 2000
+    ? coachIntent(studentText(), ctx.today || utcToday(), pending) : null
+  const calendarIntent = ['add_event', 'need_date', 'exam_topics', 'multiple_dates', 'check_date', 'no_change'].includes(study?.intent)
+  const studySupport = study?.intent === 'study_support' && /\b(i|my|me|feeling)\b/i.test(studentText())
 
   const pause = async (status, extra) => {
     await checkpointer.put(key, state)
@@ -284,12 +286,12 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   for (let turn = 1; turn <= spec.budgets.maxTurns && answer === null; turn++) {
     const lastResult = state.handoffs.length ? state.results[state.handoffs.at(-1).agent] : null
     const res = await ctx.llm.chat({
-      system: calendarIntent ? SUPERVISOR_SYSTEM + '\nRoute this calendar message to Coach. Confirm changes only from the Coach tool result.' : SUPERVISOR_SYSTEM,
+      system: (calendarIntent || studySupport) ? SUPERVISOR_SYSTEM + '\nRoute this study message to Coach. Confirm changes only from the Coach tool result.' : SUPERVISOR_SYSTEM,
       messages: state.messages,
       tools: SUPERVISOR_TOOL_DEFS.filter((t) => SUPERVISOR_TOOLS.includes(t.name)),
       toolChoice: 'auto',
       purpose: 'supervisor',
-      hint: { message: studentText(), calendarIntent, hasCode: !!state.attachments.code, algoId: state.attachments.algoId || null, page: state.attachments.page || null, asked: state.asked, handoffs: state.handoffs.map((h) => ({ agent: h.agent, status: h.status, algorithmId: h.algorithmId, name: h.name })), lastStatus: lastResult?.status, followUp: state.followUp, retrieved: !!state.retrieved, composed: composedPersonal().text, composedSources: composedPersonal().used },
+      hint: { message: studentText(), calendarIntent, studySupport, hasCode: !!state.attachments.code, algoId: state.attachments.algoId || null, page: state.attachments.page || null, asked: state.asked, handoffs: state.handoffs.map((h) => ({ agent: h.agent, status: h.status, algorithmId: h.algorithmId, name: h.name })), lastStatus: lastResult?.status, followUp: state.followUp, retrieved: !!state.retrieved, composed: composedPersonal().text, composedSources: composedPersonal().used },
     })
     state.messages.push({ role: 'assistant', content: res.text || '', toolCalls: res.toolCalls })
     if (res.text) trace.push(T.llm('supervisor', `Thinks (turn ${turn}${res.isMock ? ' · offline rules' : res.label ? ` · ${res.label}` : ''})`, res.text))

@@ -240,7 +240,7 @@ function supervisorStep(hint) {
     if (hint.followUp === 'explain') return call('handoff_to', { agent: 'tutor', task: 'Explain step by step how the recommended algorithm works on the student’s data.' })
     if (hint.hasCode) return call('handoff_to', { agent: 'code_review', task: 'Review the attached C program against the assignment question.' })
     if (hint.algoId) return call('handoff_to', { agent: 'tutor', task: text })
-    if (hint.calendarIntent) return call('handoff_to', { agent: 'coach', task: 'Handle the student’s calendar message.' })
+    if (hint.calendarIntent || hint.studySupport) return call('handoff_to', { agent: 'coach', task: 'Handle the student’s calendar message.' })
     if (WANTS_QUIZ.test(t)) return call('handoff_to', { agent: 'quiz', task: 'Make a short quiz for the student.' })
     if (WANTS_PLAN.test(t)) return call('handoff_to', { agent: 'coach', task: 'Plan what the student should study next.' })
     if (WANTS_COACH.test(t) || (hint.page === 'coach' && !guessFamily(t) && !DSA_TERMS.test(t))) return call('handoff_to', { agent: 'coach', task: 'Answer the student’s question about their own study calendar.' })

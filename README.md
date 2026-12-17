@@ -172,11 +172,18 @@ flowchart TD
 
 ### Planning for exams
 
+**Coach** brings chat, the calendar and the study plan together on one page.
 In **Ask your Coach**, try “I have exams on 4th Jan”. Coach uses the next occurrence of that
 date, shows the year and asks what to revise. Reply in the same chat with “graphs and DP” to
 add topics to the exam. **View in calendar** opens the selected date. Revision sessions use your
 available study days in the next six weeks. Give one date at a time. The offline parser recognises
 common English phrases and catalog topics.
+
+The offline Coach uses a small, quantized subset of [Stanford GloVe](https://github.com/stanfordnlp/GloVe)
+6B 50-dimensional English word vectors from [wink-embeddings-small-en-50d 0.0.3](https://www.npmjs.com/package/wink-embeddings-small-en-50d).
+It compares words with examples for five read-only intents. Try “I’m frustrated with binary search”
+or “How are my grades?” It runs on the server without a new dependency, API key or runtime download.
+Vocabulary is limited. The classifier cannot edit a calendar or generate free-form answers.
 
 ### Reading a review
 
@@ -335,7 +342,7 @@ flowchart TD
 
 ### 4. Measured results
 
-`npm run eval` runs 124 agent cases offline and deterministically (also in CI). The same command with
+`npm run eval` runs 127 agent cases offline and deterministically (also in CI). The same command with
 `--live` runs them on real providers.
 
 | Suite | Cases | Passed | Tool calls per case | p50 latency (offline) |
@@ -343,7 +350,7 @@ flowchart TD
 | Solve | 40 | 40 | 8.4 | 2.7 ms |
 | Code Review | 9 | 9 | 7 | 1.1 ms |
 | Supervisor | 16 | 16 | 8.6 | 3.3 ms |
-| Learning (Coach + Quiz) | 20 | 20 | 4.8 | 0.3 ms |
+| Learning (Coach + Quiz) | 23 | 23 | 4.4 | 0.2 ms |
 | Code Review, 8 languages + fallback | 20 | 20 | 11.5 | 2.1 ms |
 | Algorithm Builder | 12 | 12 | 3.2 | 208 ms (child processes) |
 | Mentor (RAG, personal replies) | 7 | 7 | 3 | 1.2 ms |

@@ -19,6 +19,7 @@
 // A second mode answers the student's own questions ("what should I do today?", "add my exam on
 // 20 Dec", "which reviews are pending?") with calendar tools: see runCoachAsk below.
 
+import { studyIntent } from './coachLanguage.js'
 import { ALGORITHMS, CATEGORIES } from '../../shared/registry.js'
 import { LEARNING } from '../../shared/learning.js'
 // v13: the catalog interface (approved generated algorithms can be searched and planned like built-ins)
@@ -421,6 +422,10 @@ export function coachIntent(question, today, pending = null) {
   if (event && negative) return { intent: 'no_change' }
   if (/\b(test me|unit tests?|test cases?|test my code)\b/.test(t)) return { intent: 'clarify_study' }
   if (event && /\b(for example|hypothetically|might|possibly|tentative|postponed|rescheduled)\b/.test(t)) return { intent: 'no_change' }
+  const semantic = studyIntent(t)
+  if (!command && semantic?.intent === 'study_support' && !/\b(remove|delete|cancel|drop|mark|finished|reviewed)\b/.test(t)) {
+    return { ...semantic, topic: algorithmId || g.topics[0] }
+  }
   if (event && !date && !command && /\b(next|upcoming)\s+(?:exams?|tests?|interviews?|deadlines?)\b/.test(t)) return { intent: 'next_event', type: g.type }
   if (event && query) return { intent: date ? 'check_date' : 'next_event', date, type: g.type }
   if (/\b(remove|delete|cancel|drop)\b/.test(t) && event) return { intent: 'remove_event', date, words: t }
@@ -450,6 +455,7 @@ export function coachIntent(question, today, pending = null) {
   if (/\b(next|upcoming|when is|when's)\b/.test(t) && event) return { intent: 'next_event' }
   if (/\b(this week|next week|week|schedule|calendar|upcoming|plan for)\b/.test(t)) return { intent: 'week' }
   if (/\b(today|tonight|now|today's tasks)\b/.test(t)) return { intent: 'today' }
+  if (semantic) return { ...semantic, topic: algorithmId || g.topics[0] }
   return { intent: 'clarify_study' }
 }
 
@@ -524,6 +530,7 @@ export function composeCoachAnswer(intent, results, { today, name }) {
   if (intent.intent === 'progress') {
     const p = results.get_profile?.progress
     if (p) {
+      if (intent.method === 'GloVe' && !p.quizAnswers) return 'I don’t have a quiz score for you yet. Try a short quiz on a topic you’ve studied, and we can use that as your starting point.'
       lines.push(`${hi}you have studied ${p.studied} of ${p.catalog} algorithms${p.quizAnswers ? ` and answered ${p.quizAnswers} quiz questions (${p.quizAccuracy}% correct)` : ''}.`)
       lines.push(p.streak ? `Your streak is ${p.streak} day${p.streak === 1 ? '' : 's'}: keep it going today.` : 'Study something today to start a streak.')
     }
@@ -532,6 +539,21 @@ export function composeCoachAnswer(intent, results, { today, name }) {
   }
   if (!cal) return 'I could not read your calendar.'
   const exams = cal.importantDates.filter((e) => e.date >= today)
+  if (intent.intent === 'study_support' || intent.intent === 'revision_tip') {
+    const next = cal.sessions.find(s => !s.done && s.day >= today)
+    const id = intent.topic || cal.reviewsDue[0]?.algorithmId || next?.algorithmId
+    const topic = id ? nm(id) : exams[0]?.topics[0]
+    const start = intent.intent === 'study_support' ? 'Let’s make this manageable.' : 'Try one short practice round.'
+    if (!topic) return start + ' Pick one topic and try a tiny example for five minutes. Which topic feels hardest right now?'
+    const steps = LEARNING[id]?.keySteps
+    if (steps?.length >= 2) return `${start} For ${topic}, try just these two steps.
+
+1. ${steps[0]}
+2. ${steps[1]}
+
+What do you expect to happen next?`
+    return start + ' Start with ' + topic + '. Predict the first two steps on a small example, then check them in the visualizer. Where does your prediction differ?'
+  }
   if (intent.intent === 'next_event') {
     if (!exams.length) return `${hi}you have no upcoming important dates. Add one, for example "add my DSA exam on 20 Dec".`
     const e = exams[0]
@@ -622,6 +644,11 @@ export async function runCoachAsk({ question, today: todayIn, pending } = {}, { 
   let answer = null
   let attempts = 0
   const checks = []
+  if (intent.method === 'GloVe') {
+    const decision = T.decision('coach', 'Matched study language with GloVe', { intent: intent.intent, similarity: intent.similarity })
+    checks.push(decision)
+    emitTrace(decision)
+  }
   function recordEventResult(tool, r) {
     if (r.ok) {
       if (!r.duplicate) wrote.push(tool)
@@ -713,7 +740,7 @@ export async function runCoachAsk({ question, today: todayIn, pending } = {}, { 
     if (!llm) throw new Error('no LLM')
     loop = await runToolLoop({
       llm,
-      system: COACH_ASK_SYSTEM + '\nCalendar intent: ' + intent.intent + (intent.date ? ' (' + intent.date + ')' : ''),
+      system: COACH_ASK_SYSTEM + '\nFor study_support or revision_tip give one manageable practice step using the calendar or the topic mentioned. Never change dates for these intents.\nCalendar intent: ' + intent.intent + (intent.date ? ' (' + intent.date + ')' : ''),
       messages: [{ role: 'user', content: `Today is ${today} (${WEEKDAYS[new Date(`${today}T00:00:00Z`).getUTCDay()]}).\n${delimit('student_question', question)}` }],
       tools: COACH_ASK_TOOL_DEFS,
       handlers,
@@ -731,6 +758,7 @@ export async function runCoachAsk({ question, today: todayIn, pending } = {}, { 
   const trace = loop.trace
   let source = 'agent'
   if (!answer) {
+    if (intent.intent === 'progress' && !results.get_profile) await handlers.get_profile()
     source = 'rules'
     if (!results.get_calendar) await handlers.get_calendar({})
     const tool = intent.intent === 'add_event' ? 'add_important_date' : intent.intent === 'exam_topics' ? 'set_exam_topics' : null

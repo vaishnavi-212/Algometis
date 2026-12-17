@@ -302,3 +302,37 @@ test('calendar fallback records the requested date even if a model supplies a di
   assert.equal(r.source, 'rules')
   assert.deepEqual(store.getProfile('student_d').events.map(e => e.date), ['2027-01-04'])
 })
+
+test('pretrained vectors recognize paraphrases and abstain on weak or conflicting signals', async () => {
+  const { studyIntent } = await import('../server/agents/coachLanguage.js')
+  const { vectors } = await import('../server/agents/coachVectors.js')
+  for (const value of Object.values(vectors)) assert.equal(Buffer.from(value, 'base64').length, 50)
+  for (const [question, expected] of [
+    ['I feel anxious about my exams', 'study_support'],
+    ['I am exhausted', 'study_support'],
+    ['Am I improving?', 'progress'],
+    ['How should I get prepared?', 'revision_tip'],
+    ['Show my timetable', 'week'],
+    ['Forthcoming', 'next_event'],
+  ]) {
+    const r = studyIntent(question)
+    assert.equal(r?.intent, expected, question)
+    assert.equal(r.method, 'GloVe')
+  }
+  for (const question of ['hi', 'I am not worried', 'schedule and grades', 'xyzzy']) assert.equal(studyIntent(question), null, question)
+})
+
+test('Coach chat uses the catalog for study support without writing any calendar data', async () => {
+  const store = fresh()
+  const ctx = { store, llm: createMock(), studentId: 'study_support', today: TODAY, usage: [] }
+  const { result } = await runAgent('supervisor', { message: 'I am frustrated with binary search', attachments: { page: 'coach' } }, ctx)
+  assert.match(result.message, /Look at the middle item/)
+  assert.deepEqual(result.results.coach.wrote, [])
+  assert.ok(result.trace.some(t => t.node === 'coach' && t.title.includes('GloVe')))
+  for (const question of ['I am anxious about my exam tomorrow', 'How are my grades?', 'Can you help me practice?']) {
+    const r = await runCoachAsk({ question, today: TODAY }, ctx)
+    assert.deepEqual(r.wrote, [])
+    assert.doesNotMatch(r.answer, /nothing is due today/)
+  }
+  assert.equal(store.getProfile(ctx.studentId).events?.length || 0, 0)
+})
