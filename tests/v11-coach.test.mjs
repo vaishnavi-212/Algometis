@@ -242,3 +242,63 @@ test('HTTP: v11 validation (400s) and anonymous writes are refused', async (t) =
   assert.equal((await fetch(`${app.base}/api/coach/calendar/x1?today=nope`)).status, 400)
   assert.equal((await fetch(`${app.base}/api/coach/calendar/x1`)).status, 200, 'an unknown student gets an empty calendar')
 })
+
+test('natural announcements set the date, take topics in context and never duplicate an exam', async () => {
+  const store = fresh()
+  const ctx = { store, today: '2026-12-17', llm: createMock(), studentId: 'exam_student' }
+  const ask = async (message, threadId = 'exam_thread') =>
+    (await runAgent('supervisor', { message, threadId, attachments: { page: 'coach' } }, { ...ctx, usage: [] })).result
+  const first = await ask('i have exams on 4th jan')
+  assert.match(first.message, /Mon 4 Jan 2027 \(in 18 days\)/)
+  assert.match(first.message, /Which topics/)
+  assert.equal(first.results.coach.eventDate, '2027-01-04')
+  assert.deepEqual(first.results.coach.wrote, ['add_important_date'])
+  await ask('graphs and DP', 'another_thread')
+  assert.deepEqual(store.getProfile(ctx.studentId).events[0].topics, [])
+  const follow = await ask('graphs and DP')
+  assert.deepEqual(follow.results.coach.wrote, ['set_exam_topics'])
+  assert.match(follow.message, /first revision session/)
+  const repeat = await ask('i have exams on 4th jan')
+  assert.deepEqual(repeat.results.coach.wrote, [])
+  assert.match(repeat.message, /already on your calendar/)
+  const events = store.getProfile(ctx.studentId).events
+  assert.equal(events.length, 1)
+  assert.deepEqual(events[0].topics, ['graphs', 'dp'])
+})
+
+test('Coach asks for a missing date and accepts a date-only reply for that student', async () => {
+  const store = fresh()
+  const ask = async (message, studentId = 'student_a') =>
+    (await runAgent('supervisor', { message, threadId: 'date_thread', attachments: { page: 'coach' } },
+      { llm: createMock(), today: TODAY, usage: [], store, studentId })).result
+  const pending = await ask('I have my DSA exams')
+  assert.match(pending.message, /What date/)
+  await ask('January 4th', 'student_b')
+  assert.equal(store.getProfile('student_b').events?.length || 0, 0)
+  const saved = await ask('January 4th')
+  assert.match(saved.message, /DSA exams.*4 Jan 2027/)
+  assert.equal(store.getProfile('student_a').events.length, 1)
+  await ask('Explain graphs to me')
+  assert.deepEqual(store.getProfile('student_a').events[0].topics, [])
+})
+
+test('Coach distinguishes questions, uncertainty, invalid dates and multiple dates from writes', async () => {
+  const ctx = { llm: createMock(), store: fresh(), studentId: 'student_c' }
+  for (const question of ['I don’t have exams on 4th Jan', 'What if my exam is on 4 Jan?', 'Do I have exams tomorrow?',
+    'I have exams on Jan 4 and 6', 'Exams on 4th and 6th Jan', 'My exam is on 31 February', 'Test me on graphs tomorrow']) {
+    const result = await runCoachAsk({ question, today: TODAY }, ctx)
+    assert.deepEqual(result.wrote, [], question)
+    assert.notEqual(result.intent, 'today', question)
+  }
+  assert.equal(ctx.store.getProfile(ctx.studentId).events?.length || 0, 0)
+  assert.equal(coachIntent('My OS exam is on Jan 8th', TODAY).title, 'OS exam')
+  assert.equal(coachIntent('I have finals next Monday', TODAY).date, '2026-12-14')
+})
+
+test('calendar fallback records the requested date even if a model supplies a different date', async () => {
+  const store = fresh()
+  const llm = { chat: async () => tc('add_important_date', { title: 'Wrong', date: '2027-04-01' }) }
+  const r = await runCoachAsk({ question: 'I have exams on 4th Jan', today: TODAY }, { store, llm, studentId: 'student_d', maxTurns: 2 })
+  assert.equal(r.source, 'rules')
+  assert.deepEqual(store.getProfile('student_d').events.map(e => e.date), ['2027-01-04'])
+})

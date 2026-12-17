@@ -357,7 +357,7 @@ export const PLAN_REQUEST = /what (should|do|can) i (study|learn|revise) next|(m
 export const COACH_ASK_SYSTEM = `You are the Coach agent of AlgoMetis, an algorithms tutor. The student asks you about their own study: what to do today or this week, pending reviews, upcoming exams and deadlines, their progress. They may also ask you to add or remove an important date (exam, assignment, interview, contest) or to mark a review as done.
 
 1. Call get_calendar (and get_profile when you need their progress or preferences).
-2. To add a date, call add_important_date with the date as YYYY-MM-DD (work it out from today's date, given in the message), a short title, the type, and the topics if they named any. To remove one, call remove_important_date with its id from get_calendar. To mark a review done, call mark_review_done.
+2. Treat a clear announcement like "I have exams on 4th Jan" as a request to add an exam. Use the next occurrence if no year is given. For missing dates ask which day, and for multiple dates ask for one at a time. Questions, hypotheticals and negations must not change the calendar. For a direct topic reply use set_exam_topics. To add a date, call add_important_date with the date as YYYY-MM-DD (work it out from today's date, given in the message), a short title, the type, and the topics if they named any. To remove one, call remove_important_date with its id from get_calendar. To mark a review done, call mark_review_done.
 3. Finish with answer_student: a short, friendly, specific answer based only on the tool results. Use their name if you know it. Write dates as they appear in the tool results.
 
 If answer_student returns a verifier error, fix the answer and call it again. ${DATA_RULE}`
@@ -380,6 +380,7 @@ export const COACH_ASK_TOOL_DEFS = [
       },
     },
   },
+  { name: 'set_exam_topics', description: 'Use the topics in the student’s direct reply to the last exam question. The server selects the exam and validates the topics.', parameters: { type: 'object', properties: {} } },
   { name: 'remove_important_date', description: 'Remove an important date by its id (from get_calendar).', parameters: { type: 'object', required: ['eventId'], properties: { eventId: { type: 'string' } } } },
   { name: 'mark_review_done', description: 'Mark a due spaced-repetition review as done; the next review moves further out.', parameters: { type: 'object', required: ['algorithmId'], properties: { algorithmId: { type: 'string', enum: ids } } } },
   { name: 'answer_student', description: 'Finish: the answer shown to the student.', parameters: { type: 'object', required: ['answer'], properties: { answer: { type: 'string' } } } },
@@ -392,10 +393,18 @@ const when = (today, day) => {
   return d === 0 ? 'today' : d === 1 ? 'tomorrow' : d === -1 ? 'yesterday' : d < 0 ? `${-d} days ago` : `in ${d} days`
 }
 
+// Match topic lists, not unrelated commands that happen to contain an algorithm name.
+function isTopicReply(text, topics) {
+  let rest = text.replace(/^(?:it covers|the topics are|topics|my syllabus is|i need to revise)\b/, '')
+  const names = topics.flatMap(id => [id.replace(/_/g, ' '), nm(id).toLowerCase().replace(/\s*\(.*\)$/, '')])
+  for (const name of names.sort((a, b) => b.length - a.length)) rest = rest.replaceAll(name, ' ')
+  return !rest.replace(/\b(and|plus|also|please|graph|sort|search)\b|[.,:&+\s]/g, '')
+}
+
 /** What the student wants, from their words (the offline path; also a hint for the LLM path). */
-export function coachIntent(question, today) {
+export function coachIntent(question, today, pending = null) {
   const q = String(question || '')
-  const t = q.toLowerCase()
+  const t = q.toLowerCase().trim().replace(/’/g, "'")
   const date = parseDay(q, today)
   const algorithmId = (() => {
     const names = Object.entries(ALGORITHMS).flatMap(([id, a]) => [[id, id.replace(/_/g, ' ')], [id, a.name.toLowerCase().replace(/\s*\(.*\)$/, '')]]).sort((a, b) => b[1].length - a[1].length)
@@ -404,18 +413,44 @@ export function coachIntent(question, today) {
     if (/\bdfs\b/.test(t)) return 'dfs'
     return null
   })()
-  const eventWords = /\b(exam|test|mid-?sem|end-?sem|finals?|viva|assignment|homework|submission|deadline|project|interview|contest|hackathon)\b/
-  if (/\b(remove|delete|cancel|drop)\b/.test(t) && eventWords.test(t)) return { intent: 'remove_event', date, words: t }
+  const g = guessEvent(t)
+  const event = ['exam', 'assignment', 'interview', 'contest'].includes(g.type)
+  const command = /^(?:(?:can|could|would) you )?(?:please |pls |kindly )?(?:add|remind|put|note|save|mark|schedule)\b/.test(t)
+  const negative = /\b(no|not|never|don'?t|won'?t|isn'?t|aren'?t|cancelled|canceled|if|suppose|maybe|might)\b/.test(t)
+  const query = /^(?:when|what|how|which|where|is|are|do|does|did|will|should|have i|can i)\b/.test(t) || (t.includes('?') && !command)
+  if (event && negative) return { intent: 'no_change' }
+  if (/\b(test me|unit tests?|test cases?|test my code)\b/.test(t)) return { intent: 'clarify_study' }
+  if (event && /\b(for example|hypothetically|might|possibly|tentative|postponed|rescheduled)\b/.test(t)) return { intent: 'no_change' }
+  if (event && !date && !command && /\b(next|upcoming)\s+(?:exams?|tests?|interviews?|deadlines?)\b/.test(t)) return { intent: 'next_event', type: g.type }
+  if (event && query) return { intent: date ? 'check_date' : 'next_event', date, type: g.type }
+  if (/\b(remove|delete|cancel|drop)\b/.test(t) && event) return { intent: 'remove_event', date, words: t }
   if (/\b(reviewed|revised|done with|finished|completed|mark(ed)?)\b/.test(t) && /\breview|revis/.test(t) && algorithmId) return { intent: 'review_done', algorithmId }
-  if (date && (eventWords.test(t) || /\b(add|remind|put|note|save|mark)\b/.test(t))) {
-    const g = guessEvent(q)
-    return { intent: 'add_event', date, type: g.type, topics: g.topics, title: eventTitle(q, g.type) }
+  const multiple = (t.match(DATE_MENTION) || []).length > 1 ||
+    (t.match(/\b(?:tomorrow|today|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})\b/g) || []).length > 1 ||
+    /\b\d{1,2}(?:st|nd|rd|th)?\s*(?:and|to|,|-)\s*\d{1,2}(?:st|nd|rd|th)?\s+[a-z]/.test(t) ||
+    /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?\s*(?:and|to|,|-)\s*\d{1,2}\b/.test(t)
+  if (multiple && (event || pending?.field === 'date')) return { intent: 'multiple_dates' }
+  // Only a short, direct answer can fill the previous turn's missing field.
+  if (pending && !negative && !query && !event && t.length <= 120) {
+    if (pending.field === 'date' && date && /^(?:(?:it'?s|it is|on|the)\s+)*(?:\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|tomorrow|today|day after|in |next |this )/.test(t)) {
+      return { ...pending.draft, intent: 'add_event', date }
+    }
+    if (pending.field === 'topics' && !date && g.topics.length && isTopicReply(t, g.topics)) {
+      return { intent: 'exam_topics', eventId: pending.eventId, topics: g.topics }
+    }
+  }
+  const announcement = /\b(i have|i'?ve got|i got|we have|my|our|there is|there are|due|starts?|scheduled)\b/.test(t)
+  if (!negative && !query && ((event && (announcement || date || command)) || (command && date))) {
+    const draft = { type: g.type, topics: g.topics, title: eventTitle(q, g.type) }
+    if (!date) return { intent: 'need_date', draft }
+    return { intent: 'add_event', date, ...draft }
   }
   if (/\b(progress|how am i doing|streak|stats|how far)\b/.test(t)) return { intent: 'progress' }
   if (/\b(pending|due|overdue)\b/.test(t) || /\breviews?\b/.test(t)) return { intent: 'reviews' }
-  if (/\b(next|upcoming|when is|when's)\b/.test(t) && eventWords.test(t)) return { intent: 'next_event' }
+  if (/\b(next|upcoming|when is|when's)\b/.test(t) && event) return { intent: 'next_event' }
   if (/\b(this week|next week|week|schedule|calendar|upcoming|plan for)\b/.test(t)) return { intent: 'week' }
-  return { intent: 'today' }
+  if (/\b(today|tonight|now|today's tasks)\b/.test(t)) return { intent: 'today' }
+  return { intent: 'clarify_study' }
 }
 
 /** A short title for an event, from the sentence ("my DSA mid-sem exam on 20 Dec" → "DSA mid-sem exam"). */
@@ -423,9 +458,9 @@ export function eventTitle(text, type) {
   let t = String(text || '')
     .replace(/\b(please|can you|could you|pls|kindly)\b/gi, ' ')
     .replace(/\b(add|remind me( of| about)?|put|note|save|mark)\b/gi, ' ')
-    .replace(/\b(on|for|due|by|at)?\s*(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}(st|nd|rd|th)?(\s+of)?\s+[A-Za-z]{3,9}\.?(,?\s+\d{4})?|[A-Za-z]{3,9}\.?\s+\d{1,2}(st|nd|rd|th)?(,?\s+\d{4})?|tomorrow|today|day after tomorrow|in\s+\d+\s+(days?|weeks?)|(next|this|on|coming)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/gi, ' ')
+    .replace(/\b(on|for|due|by|at)?\s*(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}(st|nd|rd|th)?(\s+of)?\s+[A-Za-z]{3,9}\.?(,?\s+\d{4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[A-Za-z]*\.?\s+\d{1,2}(st|nd|rd|th)?(,?\s+\d{4})?|tomorrow|today|day after tomorrow|in\s+\d+\s+(days?|weeks?)|(next|this|on|coming)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b/gi, ' ')
     .replace(/\b(to|in|into|on)\s+(my\s+)?calendar\b/gi, ' ')
-    .replace(/\b(my|an|a|the|i have|i've got|there is)\b/gi, ' ')
+    .replace(/\b(my|our|an|a|the|i have|i['’]?ve got|i got|we have|there is|there are|is|are|starting|starts?|scheduled|from)\b/gi, ' ')
     .replace(/[.!?,]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -454,12 +489,27 @@ export function composeCoachAnswer(intent, results, { today, name }) {
   const cal = results.get_calendar
   const lines = []
   const sessionLine = (x) => `${x.done ? '✓ ' : ''}${x.action[0].toUpperCase()}${x.action.slice(1)} ${x.name} (${x.minutes} min)`
-  if (intent.intent === 'add_event') {
-    const r = results.add_important_date
+  if (intent.intent === 'clarify_study') return 'I’m not sure what you need yet. Would you like to add a date, check your schedule, or work on an algorithm?'
+  if (intent.intent === 'no_change') return 'I left your calendar unchanged.'
+  if (intent.intent === 'multiple_dates') return 'I see more than one date. Please send one exam and date at a time so I can record each one correctly.'
+  if (intent.intent === 'need_date') return 'What date should I put on your calendar for "' + intent.draft.title + '"? You can reply with a day and month.'
+  if (intent.intent === 'check_date') {
+    const matches = cal?.importantDates.filter(e => e.date === intent.date && e.type === intent.type) || []
+    return matches.length ? 'On your calendar for ' + formatDay(intent.date) + ': ' + matches.map(e => e.title).join(', ') + '.' : 'I don’t see that on your calendar for ' + formatDay(intent.date) + '.'
+  }
+  if (intent.intent === 'exam_topics' || intent.intent === 'add_event') {
+    const r = results.set_exam_topics || results.add_important_date
     if (r?.ok) {
-      lines.push(`Added "${r.event.title}" on ${formatDay(r.event.date)} (${when(today, r.event.date)}) to your calendar.`)
-      if (r.event.topics.length) lines.push(`Topics: ${r.event.topics.map(nm).join(', ')}. I'll schedule revision sessions for them before the day.`)
-      else lines.push('Tell me its topics (for example "graphs" or "Dijkstra") and I will plan revision before it.')
+      const date = formatDay(r.event.date)
+      const title = r.event.title
+      if (r.duplicate) lines.push('"' + title + '" is already on your calendar for ' + date + '.')
+      else if (intent.intent === 'exam_topics') lines.push('Updated the topics for "' + title + '" on ' + date + '.')
+      else if (/^exams?$/i.test(title)) lines.push('I’ve added your ' + title.toLowerCase() + ' to the calendar for ' + date + ' (' + when(today, r.event.date) + ').')
+      else lines.push('Added "' + title + '" on ' + date + ' (' + when(today, r.event.date) + ') to your calendar.')
+      if (r.event.topics.length) {
+        lines.push('Topics: ' + r.event.topics.map(nm).join(', ') + '.')
+        if (r.revision?.length) lines.push('Your first revision session is ' + nm(r.revision[0].algorithmId) + ' on ' + formatDay(r.revision[0].day) + '.')
+      } else if (r.event.type === 'exam') lines.push('Which topics should we revise? You can say “graphs and DP” or name an algorithm.')
     } else lines.push(`I could not add that date: ${r?.error || 'I did not understand the date'}. Try "add my DSA exam on 20 Dec".`)
     return lines.join(' ')
   }
@@ -558,19 +608,29 @@ export function removeEvent(profile, eventId) {
  * runCoachAsk({ question, today? }, { llm, store, studentId })
  * @returns {{ status: 'answer', answer, intent, wrote, source, trace }}
  */
-export async function runCoachAsk({ question, today: todayIn } = {}, { llm, store, studentId = 'anonymous', now = () => Date.now(), maxTurns = 8 } = {}) {
+export async function runCoachAsk({ question, today: todayIn, pending } = {}, { llm, store, studentId = 'anonymous', now = () => Date.now(), maxTurns = 8 } = {}) {
   const today = isDay(todayIn) ? todayIn : utcToday(now())
   const persist = studentId !== 'anonymous' && !!store.update
-  const intent = coachIntent(question, today)
+  const intent = coachIntent(question, today, pending)
   const results = {}
   const wrote = []
   const allowedDays = new Set([today, addDays(today, 1)])
+  if (intent.intent === 'check_date') allowedDays.add(intent.date)
   const collectDays = (v) => JSON.stringify(v).replace(/\d{4}-\d{2}-\d{2}/g, (d) => (allowedDays.add(d), d))
   const read = () => store.getProfile(studentId)
   const write = (fn) => (persist ? store.update(studentId, fn) : (fn(read()), read()))
   let answer = null
   let attempts = 0
   const checks = []
+  function recordEventResult(tool, r) {
+    if (r.ok) {
+      if (!r.duplicate) wrote.push(tool)
+      r.revision = calendarView(read(), { today }).sessions.filter(s => s.forEvent === r.event.id)
+      collectDays(r)
+    }
+    results[tool] = r
+    return r
+  }
   const handlers = {
     get_profile: async () => {
       const p = read()
@@ -583,17 +643,29 @@ export async function runCoachAsk({ question, today: todayIn } = {}, { llm, stor
       collectDays(r)
       return (results.get_calendar = r)
     },
-    add_important_date: async (args) => {
+    add_important_date: async ({ date }) => {
+      if (intent.intent !== 'add_event' || date !== intent.date) return { error: 'Ask for a clear event and date before adding it.' }
+      if (results.add_important_date) return results.add_important_date
       if (!persist) return (results.add_important_date = { error: 'Your profile is anonymous here, so nothing can be saved.' })
       let r
-      write((p) => (r = addEvent(p, args, today, now())))
-      if (r.ok) {
-        wrote.push('add_important_date')
-        collectDays(r)
-      }
-      return (results.add_important_date = r)
+      write(p => { r = addEvent(p, intent, today, now()) })
+      return recordEventResult('add_important_date', r)
+    },
+    set_exam_topics: async () => {
+      if (intent.intent !== 'exam_topics' || !persist) return { error: 'No exam is awaiting topics.' }
+      if (results.set_exam_topics) return results.set_exam_topics
+      let r = { error: 'That exam changed. Please check your calendar.' }
+      write(p => {
+        const event = p.events?.find(e => e.id === intent.eventId && e.type === 'exam' && !e.topics?.length)
+        if (event) {
+          event.topics = intent.topics
+          r = { ok: true, event: normalizeEvent(event) }
+        }
+      })
+      return recordEventResult('set_exam_topics', r)
     },
     remove_important_date: async ({ eventId }) => {
+      if (intent.intent !== 'remove_event') return { error: 'No removal requested.' }
       if (!persist) return (results.remove_important_date = { error: 'Your profile is anonymous here, so nothing can be changed.' })
       let r
       write((p) => (r = removeEvent(p, eventId)))
@@ -604,6 +676,7 @@ export async function runCoachAsk({ question, today: todayIn } = {}, { llm, stor
       return (results.remove_important_date = r)
     },
     mark_review_done: async ({ algorithmId }) => {
+      if (intent.intent !== 'review_done' || algorithmId !== intent.algorithmId) return { error: 'No matching review requested.' }
       if (!persist) return (results.mark_review_done = { error: 'Your profile is anonymous here, so nothing can be changed.' })
       let r
       write((p) => (r = markReviewDone(p, algorithmId, today, now())))
@@ -616,6 +689,9 @@ export async function runCoachAsk({ question, today: todayIn } = {}, { llm, stor
     answer_student: async ({ answer: a }) => {
       attempts++
       const v = verifyCoachAnswer(a, { today, allowedDays, wrote })
+      if ((intent.intent === 'add_event' && !results.add_important_date) || (intent.intent === 'exam_topics' && !results.set_exam_topics)) {
+        return { error: 'Use the matching calendar tool before answering.' }
+      }
       const e = T.check('coach', v.ok ? 'Verifier: answer accepted' : 'Verifier: answer rejected', v.ok ? 'Every date comes from your calendar; nothing is claimed that a tool did not do.' : v.problems.join(' '), v.ok)
       emitTrace(e)
       checks.push(e)
@@ -637,7 +713,7 @@ export async function runCoachAsk({ question, today: todayIn } = {}, { llm, stor
     if (!llm) throw new Error('no LLM')
     loop = await runToolLoop({
       llm,
-      system: COACH_ASK_SYSTEM,
+      system: COACH_ASK_SYSTEM + '\nCalendar intent: ' + intent.intent + (intent.date ? ' (' + intent.date + ')' : ''),
       messages: [{ role: 'user', content: `Today is ${today} (${WEEKDAYS[new Date(`${today}T00:00:00Z`).getUTCDay()]}).\n${delimit('student_question', question)}` }],
       tools: COACH_ASK_TOOL_DEFS,
       handlers,
@@ -657,6 +733,13 @@ export async function runCoachAsk({ question, today: todayIn } = {}, { llm, stor
   if (!answer) {
     source = 'rules'
     if (!results.get_calendar) await handlers.get_calendar({})
+    const tool = intent.intent === 'add_event' ? 'add_important_date' : intent.intent === 'exam_topics' ? 'set_exam_topics' : null
+    if (tool && !results[tool]) {
+      const args = tool === 'add_important_date' ? { date: intent.date, title: intent.title, type: intent.type, topics: intent.topics } : {}
+      trace.push(T.call('coach', tool, args))
+      const result = await handlers[tool](args)
+      trace.push(T.result('coach', tool, result, !!result.ok))
+    }
     answer = composeCoachAnswer(intent, results, { today, name: read().name })
     const e = T.decision('coach', 'Answer composed from the calendar by code', attempts ? 'The agent’s answer did not pass the verifier.' : 'The agent did not answer.')
     emitTrace(e)
@@ -667,5 +750,9 @@ export async function runCoachAsk({ question, today: todayIn } = {}, { llm, stor
     emitTrace(e)
     trace.push(e)
   }
-  return { status: 'answer', answer, intent: intent.intent, wrote, source, today, trace: [...trace, ...checks.filter((c) => !trace.includes(c))] }
+  const event = (results.set_exam_topics || results.add_important_date)?.event
+  let followUp = null
+  if (intent.intent === 'need_date') followUp = { field: 'date', draft: intent.draft }
+  if (event?.type === 'exam' && !event.topics.length) followUp = { field: 'topics', eventId: event.id }
+  return { status: 'answer', answer, followUp, eventDate: event?.date, intent: intent.intent, wrote, source, today, trace: [...trace, ...checks.filter((c) => !trace.includes(c))] }
 }

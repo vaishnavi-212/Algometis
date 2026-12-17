@@ -157,6 +157,7 @@ function coachAskStep(hint) {
   const it = hint.intent || { intent: 'today' }
   if (!r.get_calendar) return call('get_calendar', { days: 14 })
   if (it.intent === 'progress' && !r.get_profile) return call('get_profile')
+  if (it.intent === 'exam_topics' && !r.set_exam_topics) return call('set_exam_topics')
   if (it.intent === 'add_event' && !r.add_important_date) return call('add_important_date', { title: it.title, date: it.date, type: it.type, topics: it.topics })
   if (it.intent === 'remove_event' && !r.remove_important_date && hint.removeId) return call('remove_important_date', { eventId: hint.removeId })
   if (it.intent === 'review_done' && !r.mark_review_done) return call('mark_review_done', { algorithmId: it.algorithmId })
@@ -239,6 +240,7 @@ function supervisorStep(hint) {
     if (hint.followUp === 'explain') return call('handoff_to', { agent: 'tutor', task: 'Explain step by step how the recommended algorithm works on the student’s data.' })
     if (hint.hasCode) return call('handoff_to', { agent: 'code_review', task: 'Review the attached C program against the assignment question.' })
     if (hint.algoId) return call('handoff_to', { agent: 'tutor', task: text })
+    if (hint.calendarIntent) return call('handoff_to', { agent: 'coach', task: 'Handle the student’s calendar message.' })
     if (WANTS_QUIZ.test(t)) return call('handoff_to', { agent: 'quiz', task: 'Make a short quiz for the student.' })
     if (WANTS_PLAN.test(t)) return call('handoff_to', { agent: 'coach', task: 'Plan what the student should study next.' })
     if (WANTS_COACH.test(t) || (hint.page === 'coach' && !guessFamily(t) && !DSA_TERMS.test(t))) return call('handoff_to', { agent: 'coach', task: 'Answer the student’s question about their own study calendar.' })

@@ -70,7 +70,7 @@ export function parseDay(text, today) {
   if (m) return ymd(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2], +m[1])
   m = /\b(\d{1,2})(?:st|nd|rd|th)?(?:\s+of)?\s+([a-z]{3,9})\.?(?:,?\s+(\d{4}))?\b/.exec(t)
   if (m && monthIndex(m[2]) >= 0) return nextYmd(today, +m[1], monthIndex(m[2]) + 1, m[3] && +m[3])
-  m = /\b([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/.exec(t)
+  m = /\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/.exec(t)
   if (m && monthIndex(m[1]) >= 0) return nextYmd(today, +m[2], monthIndex(m[1]) + 1, m[3] && +m[3])
   if (/\bday after tomorrow\b/.test(t)) return addDays(today, 2)
   if (/\btomorrow\b/.test(t)) return addDays(today, 1)
@@ -146,7 +146,7 @@ export function normalizeEvent(raw) {
 /** Guess the event type and topics from a sentence ("my DSA exam on graphs", "Dijkstra assignment"). */
 export function guessEvent(text) {
   const t = String(text || '').toLowerCase()
-  const type = /\b(exam|test|mid-?sem|end-?sem|finals?|viva)\b/.test(t) ? 'exam' : /\b(assignment|homework|submission|deadline|project|lab)\b/.test(t) ? 'assignment' : /\binterview/.test(t) ? 'interview' : /\b(contest|hackathon|olympiad|codeforces|leetcode contest)\b/.test(t) ? 'contest' : /\b(study|revise|revision|practice)\b/.test(t) ? 'study' : 'other'
+  const type = /\b(exam(?:ination)?s?|tests?|mid[- ]?sems?|end[- ]?sems?|midterms?|finals?|vivas?)\b/.test(t) ? 'exam' : /\b(assignments?|homework|submissions?|deadlines?|projects?|lab)\b/.test(t) ? 'assignment' : /\binterview/.test(t) ? 'interview' : /\b(contest|hackathon|olympiad|codeforces|leetcode contest)\b/.test(t) ? 'contest' : /\b(study|revise|revision|practice)\b/.test(t) ? 'study' : 'other'
   const topics = []
   for (const [id, a] of Object.entries(ALGORITHMS)) {
     const name = a.name.toLowerCase().replace(/\s*\(.*\)$/, '')

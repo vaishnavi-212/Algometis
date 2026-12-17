@@ -2,7 +2,7 @@
 // spaced reviews that fall due and the Coach's study sessions. Clicking a day opens it on the right:
 // sessions can be ticked off, reviews marked done or snoozed, dates edited or removed, and a new
 // important date added. Data comes from GET /api/coach/calendar (shared/calendar.js on the server).
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { ALGORITHMS } from '../../shared/registry.js'
 import { Kicker, Icon } from '../components/ui.jsx'
 import { EventForm, TYPE_LABEL } from './EventForm.jsx'
@@ -23,9 +23,12 @@ const shiftMonth = (month, n) => {
 }
 const href = (s) => (s.action === 'quiz' ? `#/practice/quiz/${s.algorithmId}` : `#/visualize/${s.algorithmId}`)
 
-export function CalendarCard({ cal, month, onMonth, busy, onSession, onReview, onSaveEvent, onRemoveEvent, icsUrl }) {
+export function CalendarCard({ cal, focusDate, month, onMonth, busy, onSession, onReview, onSaveEvent, onRemoveEvent, icsUrl }) {
   const [selected, setSelected] = useState(null)
   const [editing, setEditing] = useState(null) // null | 'new' | event
+  useEffect(() => {
+    if (focusDate) setSelected(focusDate.day)
+  }, [focusDate])
   const today = cal?.today
   const sel = selected && cal?.days.find((d) => d.day === selected) ? selected : today
   const selDay = useMemo(() => cal?.days.find((d) => d.day === sel) || null, [cal, sel])

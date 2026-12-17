@@ -27,6 +27,7 @@ const shortDay = (day) => longDay(day).replace(/^(\w{3})\w*, (\d+) (\w{3})\w*$/,
 export function CoachPage({ calendarFirst = false }) {
   const [goal, setGoal] = useState('')
   const [data, setData] = useState(null) // { name, plan, progress, calendar }
+  const [focusDate, setFocusDate] = useState(null)
   const [month, setMonth] = useState(null)
   const [run, setRun] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -103,6 +104,7 @@ export function CoachPage({ calendarFirst = false }) {
   const calendar = cal ? (
       <CalendarCard
         cal={cal}
+        focusDate={focusDate}
         month={month}
         busy={saving}
         icsUrl={api.icsUrl()}
@@ -344,7 +346,14 @@ export function CoachPage({ calendarFirst = false }) {
       {!calendarFirst && calendar}
 
       <div className="coach-grid coach-bottom">
-        <AskCoach name={name} onChanged={() => load()} />
+        <AskCoach name={name} onChanged={(day, reveal) => {
+          if (!day) return load()
+          const target = day.slice(0, 7)
+          setMonth(target)
+          setFocusDate({ day })
+          if (reveal) document.querySelector('.cal-card')?.scrollIntoView({ block: 'center' })
+          return load(target)
+        }} />
         {cal && (
           <ProfileCard
             name={name}

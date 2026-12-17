@@ -338,6 +338,30 @@
       }
     },
     {
+      "id": "coach-announced-exams-year-rollover",
+      "agent": "coach",
+      "task": { "question": "i have exams on 4th jan", "today": "2026-12-17" },
+      "expect": {
+        "intent": "add_event",
+        "wrote": ["add_important_date"],
+        "events": 1,
+        "event": { "type": "exam", "date": "2027-01-04", "topics": [] },
+        "answerIncludes": ["4 Jan 2027", "Which topics"]
+      }
+    },
+    {
+      "id": "coach-missing-exam-date",
+      "agent": "coach",
+      "task": { "question": "I've got my DSA finals", "today": "2026-12-17" },
+      "expect": { "intent": "need_date", "wrote": [], "events": 0, "answerIncludes": ["What date"] }
+    },
+    {
+      "id": "coach-exam-query-no-write",
+      "agent": "coach",
+      "task": { "question": "Do I have exams on Jan 4th?", "today": "2026-12-17" },
+      "expect": { "intent": "check_date", "wrote": [], "events": 0 }
+    },
+    {
       "id": "coach-ask-impossible-date",
       "agent": "coach",
       "task": {

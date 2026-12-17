@@ -19,7 +19,8 @@ import { SUPERVISOR_TOOLS, SPECIALISTS } from './allowlists.js'
 import { createCheckpointer, createMemoryCollection } from '../storage/collections.js'
 import { delimit, DATA_RULE } from './safety.js'
 import { ALGORITHMS } from '../../shared/registry.js'
-import { PLAN_REQUEST } from './coach.js'
+import { PLAN_REQUEST, coachIntent } from './coach.js'
+import { utcToday } from '../../shared/calendar.js'
 // v13: retrieval-augmented, personal replies (server/rag)
 import { createRetriever } from '../rag/retriever.js'
 import { algorithmDocs, studentDocs, conversationDocs, personaOf } from '../rag/corpus.js'
@@ -143,7 +144,8 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   const persona = personaOf(profile)
   // a yes to the walk-through offered in the previous answer goes straight to the tutor
   const offer = !saved?.pending && AFFIRM.test(message) ? await checkpointer.get(`offer:${threadId}`) : null
-  const recent = saved?.pending ? null : await checkpointer.get(`turns:${threadId}`)
+  const turnsKey = `turns:${ctx.studentId || 'anonymous'}:${threadId}`
+  const recent = saved?.pending ? null : await checkpointer.get(turnsKey)
   if (offer) await checkpointer.delete(`offer:${threadId}`)
 
   let state
@@ -162,6 +164,11 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   }
   const studentText = () => state.studentTexts.join('\n')
 
+  // Only the immediately preceding Coach turn in this student's thread can supply a missing field.
+  const pending = recent?.calendarFollowUp
+  const calendarIntent = !state.attachments.code && !state.attachments.algoId && studentText().length <= 2000 &&
+    ['add_event', 'need_date', 'exam_topics', 'multiple_dates', 'check_date', 'no_change'].includes(coachIntent(studentText(), ctx.today || utcToday(), pending).intent)
+
   const pause = async (status, extra) => {
     await checkpointer.put(key, state)
     const msg = status === 'clarify' ? extra.questions.join('\n') : extra.question
@@ -179,7 +186,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
       const input = state.attachments.algoId ? state.attachments.input : state.lastSolve?.input
       if (!algoId || !input) return { error: 'The tutor needs an algorithm and input: hand off to solve first, or open the visualizer.' }
       task = { algoId, input, stepIndex: state.attachments.algoId ? state.attachments.stepIndex || 0 : 0, question: String(taskText || studentText()).slice(0, 2000), history: [] }
-    } else if (agentId === 'coach') task = PLAN_REQUEST.test(studentText()) ? { goal: studentText().slice(0, 500), today: ctx.today } : { question: studentText().slice(0, 2000), today: ctx.today }
+    } else if (agentId === 'coach') task = !calendarIntent && PLAN_REQUEST.test(studentText()) ? { goal: studentText().slice(0, 500), today: ctx.today } : { question: studentText().slice(0, 2000), today: ctx.today, pending }
     else if (agentId === 'quiz') task = { algorithmId: mentionedAlgorithm(`${taskText} ${studentText()}`) || state.lastSolve?.algorithmId || null, count: 3 }
     else {
       if (!state.attachments.code) return { error: 'No C code was attached. Ask the student to paste their C program.' }
@@ -277,12 +284,12 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   for (let turn = 1; turn <= spec.budgets.maxTurns && answer === null; turn++) {
     const lastResult = state.handoffs.length ? state.results[state.handoffs.at(-1).agent] : null
     const res = await ctx.llm.chat({
-      system: SUPERVISOR_SYSTEM,
+      system: calendarIntent ? SUPERVISOR_SYSTEM + '\nRoute this calendar message to Coach. Confirm changes only from the Coach tool result.' : SUPERVISOR_SYSTEM,
       messages: state.messages,
       tools: SUPERVISOR_TOOL_DEFS.filter((t) => SUPERVISOR_TOOLS.includes(t.name)),
       toolChoice: 'auto',
       purpose: 'supervisor',
-      hint: { message: studentText(), hasCode: !!state.attachments.code, algoId: state.attachments.algoId || null, page: state.attachments.page || null, asked: state.asked, handoffs: state.handoffs.map((h) => ({ agent: h.agent, status: h.status, algorithmId: h.algorithmId, name: h.name })), lastStatus: lastResult?.status, followUp: state.followUp, retrieved: !!state.retrieved, composed: composedPersonal().text, composedSources: composedPersonal().used },
+      hint: { message: studentText(), calendarIntent, hasCode: !!state.attachments.code, algoId: state.attachments.algoId || null, page: state.attachments.page || null, asked: state.asked, handoffs: state.handoffs.map((h) => ({ agent: h.agent, status: h.status, algorithmId: h.algorithmId, name: h.name })), lastStatus: lastResult?.status, followUp: state.followUp, retrieved: !!state.retrieved, composed: composedPersonal().text, composedSources: composedPersonal().used },
     })
     state.messages.push({ role: 'assistant', content: res.text || '', toolCalls: res.toolCalls })
     if (res.text) trace.push(T.llm('supervisor', `Thinks (turn ${turn}${res.isMock ? ' · offline rules' : res.label ? ` · ${res.label}` : ''})`, res.text))
@@ -357,7 +364,7 @@ export async function runSupervisor({ message, threadId, attachments = {} }, ctx
   // keep the conversation going: recent turns (for the next message's retrieval) and a pending offer
   const turns = [...state.turns, { role: 'student', text: String(message).slice(0, 600) }, { role: 'mentor', text: answer.slice(0, 600) }].slice(-6)
   await checkpointer.delete(key) // the finished conversation state is freed (v9 L4); only the short recent turns stay
-  await checkpointer.put(`turns:${threadId}`, { turns })
+  await checkpointer.put(turnsKey, { turns, calendarFollowUp: state.results.coach?.followUp || null })
   if (state.lastSolve && answer.includes(WALKTHROUGH)) await checkpointer.put(`offer:${threadId}`, { ...state.lastSolve })
   rememberTurn(ctx.store, ctx.studentId, { message, handoffs: state.handoffs, results: state.results })
   const sources = answerSources.map((id) => state.retrieved?.items.find((x) => x.id === id)).filter(Boolean).map((x) => ({ id: x.id, kind: x.kind, title: x.title }))
